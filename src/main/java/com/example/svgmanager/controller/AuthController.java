@@ -25,9 +25,11 @@ import org.springframework.web.bind.annotation.*;
 public class AuthController {
 
     private final AuthService authService;
+    private final com.example.svgmanager.service.PasswordResetService passwordResetService;
 
-    public AuthController(AuthService authService) {
+    public AuthController(AuthService authService, com.example.svgmanager.service.PasswordResetService passwordResetService) {
         this.authService = authService;
+        this.passwordResetService = passwordResetService;
     }
 
     @PostMapping("/login")
@@ -42,6 +44,56 @@ public class AuthController {
     })
     public ResponseEntity<AuthResponse> login(@Valid @RequestBody LoginRequest request) {
         AuthResponse response = authService.login(request);
+        return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("/forgot-password")
+    @Operation(summary = "Yêu cầu đặt lại mật khẩu qua email",
+            description = "Gửi đường dẫn đặt lại mật khẩu đến email đã đăng ký. Phản hồi chung nhằm chống rà quét tài khoản (OWASP).")
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200", description = "Yêu cầu đã được tiếp nhận",
+                    content = @Content(schema = @Schema(implementation = com.example.svgmanager.dto.response.ForgotPasswordResponse.class))),
+            @ApiResponse(responseCode = "429", description = "Vượt quá tần suất yêu cầu cho phép (Rate limit / Cooldown)",
+                    content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    })
+    public ResponseEntity<com.example.svgmanager.dto.response.ForgotPasswordResponse> forgotPassword(
+            @Valid @RequestBody com.example.svgmanager.dto.request.ForgotPasswordRequest request,
+            jakarta.servlet.http.HttpServletRequest httpRequest
+    ) {
+        String clientIp = resolveClientIp(httpRequest);
+        String userAgent = httpRequest.getHeader("User-Agent");
+        com.example.svgmanager.dto.response.ForgotPasswordResponse response = passwordResetService.processForgotPassword(request, clientIp, userAgent);
+        return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("/reset-password/validate")
+    @Operation(summary = "Kiểm tra tính hợp lệ của mã đặt lại mật khẩu",
+            description = "Xác minh token chưa hết hạn và chưa được sử dụng trước khi hiển thị form nhập mật khẩu mới")
+    public ResponseEntity<com.example.svgmanager.dto.response.ValidateResetTokenResponse> validateResetToken(
+            @Valid @RequestBody com.example.svgmanager.dto.request.ValidateResetTokenRequest request,
+            jakarta.servlet.http.HttpServletRequest httpRequest
+    ) {
+        String clientIp = resolveClientIp(httpRequest);
+        com.example.svgmanager.dto.response.ValidateResetTokenResponse response = passwordResetService.validateResetToken(request, clientIp);
+        return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("/reset-password")
+    @Operation(summary = "Thiết lập mật khẩu mới bằng mã token",
+            description = "Cập nhật mật khẩu mới trên Keycloak & Database, thu hồi phiên làm việc cũ và các token còn lại")
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200", description = "Đặt lại mật khẩu thành công",
+                    content = @Content(schema = @Schema(implementation = com.example.svgmanager.dto.response.ResetPasswordResponse.class))),
+            @ApiResponse(responseCode = "400", description = "Token không hợp lệ, hết hạn hoặc mật khẩu không khớp",
+                    content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    })
+    public ResponseEntity<com.example.svgmanager.dto.response.ResetPasswordResponse> resetPassword(
+            @Valid @RequestBody com.example.svgmanager.dto.request.ConfirmResetPasswordRequest request,
+            jakarta.servlet.http.HttpServletRequest httpRequest
+    ) {
+        String clientIp = resolveClientIp(httpRequest);
+        String userAgent = httpRequest.getHeader("User-Agent");
+        com.example.svgmanager.dto.response.ResetPasswordResponse response = passwordResetService.resetPassword(request, clientIp, userAgent);
         return ResponseEntity.ok(response);
     }
 
@@ -94,5 +146,17 @@ public class AuthController {
     public ResponseEntity<MessageResponse> changePassword(@Valid @RequestBody ChangePasswordRequest request) {
         MessageResponse response = authService.changePassword(request);
         return ResponseEntity.ok(response);
+    }
+
+    private static String resolveClientIp(jakarta.servlet.http.HttpServletRequest request) {
+        String xForwardedFor = request.getHeader("X-Forwarded-For");
+        if (xForwardedFor != null && !xForwardedFor.isBlank()) {
+            return xForwardedFor.split(",")[0].trim();
+        }
+        String xRealIp = request.getHeader("X-Real-IP");
+        if (xRealIp != null && !xRealIp.isBlank()) {
+            return xRealIp.trim();
+        }
+        return request.getRemoteAddr();
     }
 }

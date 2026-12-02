@@ -31,6 +31,11 @@ public interface KeycloakUserService {
     void resetPassword(String keycloakUserId, String newPassword);
 
     /**
+     * Thu hồi toàn bộ phiên đăng nhập và refresh token của người dùng trên Keycloak (F-57 / Password Reset).
+     */
+    void logoutUser(String keycloakUserId);
+
+    /**
      * Chấm dứt một phiên Keycloak theo {@code sid} (F-57: gỡ máy / máy đăng nhập lại).
      * Best-effort: lỗi chỉ ghi log — việc chặn thật nằm ở bảng user_devices, không phụ thuộc Keycloak.
      */

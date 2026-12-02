@@ -107,6 +107,9 @@ public class SecurityConfig {
                         // Public Auth endpoints
                         .requestMatchers(
                                 "/api/auth/login",
+                                "/api/auth/forgot-password",
+                                "/api/auth/reset-password/validate",
+                                "/api/auth/reset-password",
                                 "/api/auth/refresh",
                                 "/api/auth/refresh-token",
                                 "/api/internal/auth/login",

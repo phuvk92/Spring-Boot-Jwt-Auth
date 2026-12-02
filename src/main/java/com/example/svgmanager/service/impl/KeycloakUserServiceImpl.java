@@ -418,6 +418,27 @@ public class KeycloakUserServiceImpl implements KeycloakUserService {
     }
 
     @Override
+    public void logoutUser(String keycloakUserId) {
+        if (!syncEnabled || !StringUtils.hasText(keycloakUserId)) {
+            return;
+        }
+
+        try {
+            String adminToken = getAdminToken();
+            String logoutUrl = getBaseUrl() + "/admin/realms/" + realm + "/users/" + keycloakUserId + "/logout";
+            restClient.post()
+                    .uri(logoutUrl)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                    .retrieve()
+                    .toBodilessEntity();
+
+            log.info("[KEYCLOAK_USER_LOGGED_OUT] Logged out all sessions for user id={}", keycloakUserId);
+        } catch (Exception e) {
+            log.warn("Failed to logout Keycloak sessions for user id={}: {}", keycloakUserId, e.getMessage());
+        }
+    }
+
+    @Override
     public void deleteSession(String sessionId) {
         if (!syncEnabled || !StringUtils.hasText(sessionId)) {
             return;

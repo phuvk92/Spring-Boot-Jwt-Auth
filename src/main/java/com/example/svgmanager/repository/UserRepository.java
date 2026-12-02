@@ -23,6 +23,8 @@ public interface UserRepository extends JpaRepository<User, Long>, JpaSpecificat
 
     Optional<User> findByEmail(String email);
 
+    Optional<User> findByEmailIgnoreCaseAndDeletedFalse(String email);
+
     Optional<User> findByKeycloakUserId(String keycloakUserId);
 
     @Query("SELECT u FROM User u LEFT JOIN FETCH u.dealer WHERE u.keycloakUserId = :keycloakUserId")
