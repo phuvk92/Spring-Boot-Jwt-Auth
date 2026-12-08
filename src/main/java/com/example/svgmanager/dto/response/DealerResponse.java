@@ -105,6 +105,38 @@ public class DealerResponse {
     @Schema(description = "Thời gian cập nhật")
     private LocalDateTime updatedAt;
 
+    // --- Thông tin Logo thương hiệu ---
+    @Schema(description = "Đại lý đã có logo hay chưa", example = "true")
+    private boolean hasLogo;
+
+    @Schema(description = "URL tương đối tải/hiển thị logo (API V2)", nullable = true)
+    private String logoUrl;
+
+    @Schema(description = "Phiên bản logo (tăng dần khi thay đổi hoặc xóa)", example = "1")
+    private Long logoVersion;
+
+    @Schema(description = "Tên file gốc của logo", nullable = true)
+    private String logoOriginalFilename;
+
+    @Schema(description = "MIME content type của logo", nullable = true)
+    private String logoContentType;
+
+    @Schema(description = "Kích thước file logo (bytes)", nullable = true)
+    private Long logoFileSize;
+
+    @Schema(description = "Chiều rộng ảnh (px)", nullable = true)
+    private Integer logoWidth;
+
+    @Schema(description = "Chiều cao ảnh (px)", nullable = true)
+    private Integer logoHeight;
+
+    @Schema(description = "Thời điểm cập nhật logo gần nhất (UTC)", nullable = true)
+    @com.fasterxml.jackson.databind.annotation.JsonSerialize(using = com.example.svgmanager.util.UtcLocalDateTimeSerializer.class)
+    private LocalDateTime logoUpdatedAt;
+
+    @Schema(description = "Người cập nhật logo gần nhất", nullable = true)
+    private String logoUpdatedBy;
+
     public DealerResponse() {
     }
 
@@ -375,5 +407,85 @@ public class DealerResponse {
 
     public void setUpdatedAt(LocalDateTime updatedAt) {
         this.updatedAt = updatedAt;
+    }
+
+    public boolean isHasLogo() {
+        return hasLogo;
+    }
+
+    public void setHasLogo(boolean hasLogo) {
+        this.hasLogo = hasLogo;
+    }
+
+    public String getLogoUrl() {
+        return logoUrl;
+    }
+
+    public void setLogoUrl(String logoUrl) {
+        this.logoUrl = logoUrl;
+    }
+
+    public Long getLogoVersion() {
+        return logoVersion;
+    }
+
+    public void setLogoVersion(Long logoVersion) {
+        this.logoVersion = logoVersion;
+    }
+
+    public String getLogoOriginalFilename() {
+        return logoOriginalFilename;
+    }
+
+    public void setLogoOriginalFilename(String logoOriginalFilename) {
+        this.logoOriginalFilename = logoOriginalFilename;
+    }
+
+    public String getLogoContentType() {
+        return logoContentType;
+    }
+
+    public void setLogoContentType(String logoContentType) {
+        this.logoContentType = logoContentType;
+    }
+
+    public Long getLogoFileSize() {
+        return logoFileSize;
+    }
+
+    public void setLogoFileSize(Long logoFileSize) {
+        this.logoFileSize = logoFileSize;
+    }
+
+    public Integer getLogoWidth() {
+        return logoWidth;
+    }
+
+    public void setLogoWidth(Integer logoWidth) {
+        this.logoWidth = logoWidth;
+    }
+
+    public Integer getLogoHeight() {
+        return logoHeight;
+    }
+
+    public void setLogoHeight(Integer logoHeight) {
+        this.logoHeight = logoHeight;
+    }
+
+    public LocalDateTime getLogoUpdatedAt() {
+        return logoUpdatedAt;
+    }
+
+    public void setLogoUpdatedAt(LocalDateTime logoUpdatedAt) {
+        this.logoUpdatedAt = logoUpdatedAt;
+    }
+
+    public String getLogoUpdatedBy() {
+        return logoUpdatedBy;
+    }
+
+    public void setLogoUpdatedBy(String logoUpdatedBy) {
+        this.logoUpdatedBy = logoUpdatedBy;
     }
 }

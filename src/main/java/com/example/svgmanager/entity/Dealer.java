@@ -98,6 +98,40 @@ public class Dealer {
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
 
+    // --- Thông tin Logo thương hiệu của đại lý ---
+    @Column(name = "logo_storage_key", length = 500)
+    private String logoStorageKey;
+
+    @Column(name = "logo_original_filename", length = 255)
+    private String logoOriginalFilename;
+
+    @Column(name = "logo_content_type", length = 100)
+    private String logoContentType;
+
+    @Column(name = "logo_file_size")
+    private Long logoFileSize;
+
+    @Column(name = "logo_width")
+    private Integer logoWidth;
+
+    @Column(name = "logo_height")
+    private Integer logoHeight;
+
+    @Column(name = "logo_sha256", length = 64)
+    private String logoSha256;
+
+    @Column(name = "logo_version", nullable = false)
+    private Long logoVersion = 0L;
+
+    @Column(name = "logo_updated_at")
+    private LocalDateTime logoUpdatedAt;
+
+    @Column(name = "logo_updated_by", length = 255)
+    private String logoUpdatedBy;
+
+    @Column(name = "logo_updated_by_user_id")
+    private Long logoUpdatedByUserId;
+
     public Dealer() {
     }
 
@@ -133,6 +167,10 @@ public class Dealer {
 
     public static Builder builder() {
         return new Builder();
+    }
+
+    public boolean hasLogo() {
+        return logoStorageKey != null && !logoStorageKey.isBlank();
     }
 
     public Integer getRemainingAllocatedDays() {
@@ -479,5 +517,93 @@ public class Dealer {
 
     public void setUpdatedAt(LocalDateTime updatedAt) {
         this.updatedAt = updatedAt;
+    }
+
+    public String getLogoStorageKey() {
+        return logoStorageKey;
+    }
+
+    public void setLogoStorageKey(String logoStorageKey) {
+        this.logoStorageKey = logoStorageKey;
+    }
+
+    public String getLogoOriginalFilename() {
+        return logoOriginalFilename;
+    }
+
+    public void setLogoOriginalFilename(String logoOriginalFilename) {
+        this.logoOriginalFilename = logoOriginalFilename;
+    }
+
+    public String getLogoContentType() {
+        return logoContentType;
+    }
+
+    public void setLogoContentType(String logoContentType) {
+        this.logoContentType = logoContentType;
+    }
+
+    public Long getLogoFileSize() {
+        return logoFileSize;
+    }
+
+    public void setLogoFileSize(Long logoFileSize) {
+        this.logoFileSize = logoFileSize;
+    }
+
+    public Integer getLogoWidth() {
+        return logoWidth;
+    }
+
+    public void setLogoWidth(Integer logoWidth) {
+        this.logoWidth = logoWidth;
+    }
+
+    public Integer getLogoHeight() {
+        return logoHeight;
+    }
+
+    public void setLogoHeight(Integer logoHeight) {
+        this.logoHeight = logoHeight;
+    }
+
+    public String getLogoSha256() {
+        return logoSha256;
+    }
+
+    public void setLogoSha256(String logoSha256) {
+        this.logoSha256 = logoSha256;
+    }
+
+    public Long getLogoVersion() {
+        return logoVersion != null ? logoVersion : 0L;
+    }
+
+    public void setLogoVersion(Long logoVersion) {
+        this.logoVersion = logoVersion != null ? logoVersion : 0L;
+    }
+
+    public LocalDateTime getLogoUpdatedAt() {
+        return logoUpdatedAt;
+    }
+
+    public void setLogoUpdatedAt(LocalDateTime logoUpdatedAt) {
+        this.logoUpdatedAt = logoUpdatedAt;
+    }
+
+    public String getLogoUpdatedBy() {
+        return logoUpdatedBy;
+    }
+
+    public void setLogoUpdatedBy(String logoUpdatedBy) {
+        this.logoUpdatedBy = logoUpdatedBy;
+    }
+
+    public Long getLogoUpdatedByUserId() {
+        return logoUpdatedByUserId;
+    }
+
+    public void setLogoUpdatedByUserId(Long logoUpdatedByUserId) {
+        this.logoUpdatedByUserId = logoUpdatedByUserId;
     }
 }

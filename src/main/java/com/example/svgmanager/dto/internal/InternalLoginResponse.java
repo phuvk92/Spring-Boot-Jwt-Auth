@@ -1,5 +1,6 @@
 package com.example.svgmanager.dto.internal;
 
+import com.example.svgmanager.dto.internal.v2.InternalDealerBrandingSummary;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 @Schema(description = "Authentication response for cutting machine client")
@@ -20,14 +21,22 @@ public record InternalLoginResponse(
         Long refreshExpiresIn,
 
         @Schema(description = "Thông tin tài khoản đăng nhập")
-        InternalUserResponse user
+        InternalUserResponse user,
+
+        @Schema(description = "Thông tin đại lý và branding logo (null nếu user độc lập)", nullable = true)
+        InternalDealerBrandingSummary dealer
 ) {
     public InternalLoginResponse(String accessToken, String tokenType, Long expiresIn, InternalUserResponse user) {
-        this(accessToken, null, tokenType, expiresIn, null, user);
+        this(accessToken, null, tokenType, expiresIn, null, user, null);
     }
 
     public InternalLoginResponse(String accessToken, String refreshToken, String tokenType, Long expiresIn,
                                  InternalUserResponse user) {
-        this(accessToken, refreshToken, tokenType, expiresIn, null, user);
+        this(accessToken, refreshToken, tokenType, expiresIn, null, user, null);
+    }
+
+    public InternalLoginResponse(String accessToken, String refreshToken, String tokenType, Long expiresIn,
+                                 Long refreshExpiresIn, InternalUserResponse user) {
+        this(accessToken, refreshToken, tokenType, expiresIn, refreshExpiresIn, user, null);
     }
 }

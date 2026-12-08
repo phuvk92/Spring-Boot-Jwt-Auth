@@ -117,6 +117,14 @@ public final class ErrorCodes {
     /** Đại lý đã hết số lượt Cut được cấp. */
     public static final String QUOTA_EXCEEDED = "QUOTA_EXCEEDED";
 
+    // --- Dealer Logo Error Codes ---
+    /** Đại lý chưa cấu hình logo. */
+    public static final String DEALER_LOGO_NOT_FOUND = "DEALER_LOGO_NOT_FOUND";
+    /** Kích thước logo vượt quá giới hạn cho phép. */
+    public static final String DEALER_LOGO_TOO_LARGE = "DEALER_LOGO_TOO_LARGE";
+    /** File logo rỗng hoặc không hợp lệ. */
+    public static final String DEALER_LOGO_INVALID = "DEALER_LOGO_INVALID";
+
     private ErrorCodes() {
     }
 }

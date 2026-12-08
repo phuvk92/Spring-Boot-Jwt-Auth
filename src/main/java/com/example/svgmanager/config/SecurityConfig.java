@@ -148,6 +148,12 @@ public class SecurityConfig {
                         // Thương hiệu đại lý (NGO-165)
                         .requestMatchers("/api/v1/branding").hasAnyRole("ADMIN", "AGENT", "USER")
                         .requestMatchers("/api/v1/profile").hasAnyRole("ADMIN", "AGENT", "USER")
+                        // Dealer Logo V2 endpoints (Strict RBAC: me -> AGENT only, {dealerId} -> ADMIN only)
+                        .requestMatchers("/api/v2/dealers/me/logo/**").hasRole("AGENT")
+                        .requestMatchers("/api/v2/dealers/me/logo").hasRole("AGENT")
+                        .requestMatchers("/api/v2/dealers/logo-history").hasAnyRole("ADMIN", "AGENT")
+                        .requestMatchers("/api/v2/dealers/*/logo/**").hasRole("ADMIN")
+                        .requestMatchers("/api/v2/dealers/*/logo").hasRole("ADMIN")
                         // Dealer endpoints (ADMIN and AGENT)
                         .requestMatchers("/api/dealers/stats", "/api/dealers/generate-code").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/dealers/**").hasRole("ADMIN")
@@ -190,7 +196,7 @@ public class SecurityConfig {
         configuration.setAllowedOrigins(allowedOrigins);
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(List.of("*"));
-        configuration.setExposedHeaders(List.of("Authorization", "Content-Disposition", "X-Request-ID", "X-Trace-ID"));
+        configuration.setExposedHeaders(List.of("Authorization", "Content-Disposition", "ETag", "X-Request-ID", "X-Trace-ID"));
         configuration.setAllowCredentials(true);
         configuration.setMaxAge(3600L);
 

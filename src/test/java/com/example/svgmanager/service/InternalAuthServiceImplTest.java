@@ -8,6 +8,8 @@ import com.example.svgmanager.dto.internal.InternalLogoutRequest;
 import com.example.svgmanager.dto.internal.InternalLogoutResponse;
 import com.example.svgmanager.dto.internal.InternalRefreshTokenRequest;
 import com.example.svgmanager.dto.internal.InternalUserResponse;
+import com.example.svgmanager.dto.internal.v2.InternalDealerBrandingDetail;
+import com.example.svgmanager.dto.internal.v2.InternalDealerBrandingSummary;
 import com.example.svgmanager.entity.Dealer;
 import com.example.svgmanager.entity.Role;
 import com.example.svgmanager.entity.User;
@@ -634,5 +636,45 @@ class InternalAuthServiceImplTest {
         internalAuthService.changePassword(new InternalChangePasswordRequest("Cur123!", "New456!", "New456!"));
 
         verify(userDeviceService).revokeOtherSessions(validUser, "sid-current");
+    }
+
+    @Test
+    @DisplayName("Login populates dealer branding summary when DealerLogoService is injected")
+    void testLogin_WithDealerLogoService_PopulatesDealerBranding() {
+        DealerLogoService dealerLogoService = mock(DealerLogoService.class);
+        InternalDealerBrandingSummary summary = new InternalDealerBrandingSummary(
+                20L,
+                "DL-01",
+                "Test Dealer",
+                new InternalDealerBrandingDetail(
+                        true,
+                        "/api/internal/v2/branding/logo?v=3",
+                        3L,
+                        null,
+                        "\"dealer-logo-20-v3\"",
+                        "image/png",
+                        1234L,
+                        200,
+                        100,
+                        false
+                )
+        );
+        when(dealerLogoService.buildDealerBrandingSummary(sampleDealer)).thenReturn(summary);
+        internalAuthService.setDealerLogoService(dealerLogoService);
+
+        when(userRepository.findByEmail("dealer_user01")).thenReturn(Optional.empty());
+        when(userRepository.findByUsername("dealer_user01")).thenReturn(Optional.of(validUser));
+        mockServer.expect(requestTo(TOKEN_URI))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess("{\"access_token\":\"mock_acc\",\"refresh_token\":\"mock_ref\",\"expires_in\":3600,\"token_type\":\"Bearer\"}", MediaType.APPLICATION_JSON));
+
+        InternalLoginResponse response = internalAuthService.login(new InternalLoginRequest("dealer_user01", "Password123!"));
+
+        assertThat(response.dealer()).isNotNull();
+        assertThat(response.dealer().id()).isEqualTo(20L);
+        assertThat(response.dealer().code()).isEqualTo("DL-01");
+        assertThat(response.dealer().branding().hasLogo()).isTrue();
+        assertThat(response.dealer().branding().logoVersion()).isEqualTo(3L);
+        assertThat(response.dealer().branding().logoUrl()).isEqualTo("/api/internal/v2/branding/logo?v=3");
     }
 }

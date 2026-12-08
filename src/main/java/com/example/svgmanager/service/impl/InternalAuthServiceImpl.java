@@ -22,7 +22,9 @@ import com.example.svgmanager.exception.UserAccountExpiredException;
 import com.example.svgmanager.repository.UserDeviceRepository;
 import com.example.svgmanager.repository.UserRepository;
 import com.example.svgmanager.security.CurrentUserService;
+import com.example.svgmanager.dto.internal.v2.InternalDealerBrandingSummary;
 import com.example.svgmanager.service.AuditLogService;
+import com.example.svgmanager.service.DealerLogoService;
 import com.example.svgmanager.service.InternalAuthService;
 import com.example.svgmanager.service.KeycloakSessionService;
 import com.example.svgmanager.service.KeycloakUserService;
@@ -74,6 +76,7 @@ public class InternalAuthServiceImpl implements InternalAuthService {
     private LoginSessionTrackingService loginSessionTrackingService;
     private KeycloakSessionService keycloakSessionService;
     private UserDeviceRepository userDeviceRepository;
+    private DealerLogoService dealerLogoService;
 
     @Autowired
     public InternalAuthServiceImpl(
@@ -143,6 +146,11 @@ public class InternalAuthServiceImpl implements InternalAuthService {
     @Autowired(required = false)
     public void setUserDeviceRepository(UserDeviceRepository userDeviceRepository) {
         this.userDeviceRepository = userDeviceRepository;
+    }
+
+    @Autowired(required = false)
+    public void setDealerLogoService(DealerLogoService dealerLogoService) {
+        this.dealerLogoService = dealerLogoService;
     }
 
     @Override
@@ -366,7 +374,10 @@ public class InternalAuthServiceImpl implements InternalAuthService {
         log.info("[INTERNAL_LOGIN_SUCCESS] User '{}' (email='{}', id={}, dealerId={}) successfully logged in via Client app{}",
                 user.getUsername(), user.getEmail(), user.getId(), dealerId, clientInfo);
 
-        return new InternalLoginResponse(accessToken, refreshToken, tokenType, expiresIn, refreshExpiresIn, userResponse);
+        InternalDealerBrandingSummary dealerSummary = dealerLogoService != null
+                ? dealerLogoService.buildDealerBrandingSummary(user.getDealer())
+                : null;
+        return new InternalLoginResponse(accessToken, refreshToken, tokenType, expiresIn, refreshExpiresIn, userResponse, dealerSummary);
     }
 
     @Override
@@ -462,7 +473,10 @@ public class InternalAuthServiceImpl implements InternalAuthService {
         log.info("[INTERNAL_REFRESH_TOKEN_SUCCESS] Token refreshed for user '{}' (id={}, dealerId={}){}",
                 user.getUsername(), user.getId(), dealerId, clientInfo);
 
-        return new InternalLoginResponse(accessToken, newRefreshToken, tokenType, expiresIn, refreshExpiresIn, userResponse);
+        InternalDealerBrandingSummary dealerSummary = dealerLogoService != null
+                ? dealerLogoService.buildDealerBrandingSummary(user.getDealer())
+                : null;
+        return new InternalLoginResponse(accessToken, newRefreshToken, tokenType, expiresIn, refreshExpiresIn, userResponse, dealerSummary);
     }
 
     @Override

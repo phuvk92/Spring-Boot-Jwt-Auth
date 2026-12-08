@@ -881,6 +881,21 @@ public class DealerServiceImpl implements DealerService {
             res.setAgentEnabled(agent.isEnabled());
         }
 
+        boolean hasLogo = dealer.hasLogo();
+        long logoVersion = dealer.getLogoVersion();
+        res.setHasLogo(hasLogo);
+        res.setLogoVersion(logoVersion);
+        if (hasLogo) {
+            res.setLogoUrl("/api/v2/dealers/" + dealer.getId() + "/logo/file?v=" + logoVersion);
+            res.setLogoOriginalFilename(dealer.getLogoOriginalFilename());
+            res.setLogoContentType(dealer.getLogoContentType());
+            res.setLogoFileSize(dealer.getLogoFileSize());
+            res.setLogoWidth(dealer.getLogoWidth());
+            res.setLogoHeight(dealer.getLogoHeight());
+        }
+        res.setLogoUpdatedAt(dealer.getLogoUpdatedAt());
+        res.setLogoUpdatedBy(dealer.getLogoUpdatedBy());
+
         return res;
     }
 }
