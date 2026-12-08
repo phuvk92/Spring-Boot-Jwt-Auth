@@ -12,17 +12,21 @@ import com.example.svgmanager.dto.internal.InternalRefreshTokenRequest;
 import com.example.svgmanager.dto.internal.InternalUserResponse;
 import com.example.svgmanager.entity.Role;
 import com.example.svgmanager.entity.User;
+import com.example.svgmanager.entity.UserDevice;
 import com.example.svgmanager.exception.BadRequestException;
 import com.example.svgmanager.exception.ErrorCodes;
 import com.example.svgmanager.exception.ForbiddenException;
 import com.example.svgmanager.exception.ServiceUnavailableException;
 import com.example.svgmanager.exception.UnauthorizedException;
 import com.example.svgmanager.exception.UserAccountExpiredException;
+import com.example.svgmanager.repository.UserDeviceRepository;
 import com.example.svgmanager.repository.UserRepository;
 import com.example.svgmanager.security.CurrentUserService;
 import com.example.svgmanager.service.AuditLogService;
 import com.example.svgmanager.service.InternalAuthService;
+import com.example.svgmanager.service.KeycloakSessionService;
 import com.example.svgmanager.service.KeycloakUserService;
+import com.example.svgmanager.service.LoginSessionTrackingService;
 import com.example.svgmanager.service.UserDeviceService;
 import com.example.svgmanager.security.TokenClaims;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -44,6 +48,8 @@ import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.RestClient;
 
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.Map;
 import java.util.Optional;
@@ -64,6 +70,10 @@ public class InternalAuthServiceImpl implements InternalAuthService {
     private final String logoutUri;
     private final String revokeUri;
     private final String clientId;
+
+    private LoginSessionTrackingService loginSessionTrackingService;
+    private KeycloakSessionService keycloakSessionService;
+    private UserDeviceRepository userDeviceRepository;
 
     @Autowired
     public InternalAuthServiceImpl(
@@ -120,8 +130,28 @@ public class InternalAuthServiceImpl implements InternalAuthService {
         this.clientId = clientId;
     }
 
+    @Autowired(required = false)
+    public void setLoginSessionTrackingService(LoginSessionTrackingService loginSessionTrackingService) {
+        this.loginSessionTrackingService = loginSessionTrackingService;
+    }
+
+    @Autowired(required = false)
+    public void setKeycloakSessionService(KeycloakSessionService keycloakSessionService) {
+        this.keycloakSessionService = keycloakSessionService;
+    }
+
+    @Autowired(required = false)
+    public void setUserDeviceRepository(UserDeviceRepository userDeviceRepository) {
+        this.userDeviceRepository = userDeviceRepository;
+    }
+
     @Override
-    @Transactional
+    @Transactional(noRollbackFor = {
+            UnauthorizedException.class,
+            ForbiddenException.class,
+            BadRequestException.class,
+            UserAccountExpiredException.class
+    })
     public InternalLoginResponse login(InternalLoginRequest request) {
         String loginIdentifier = request.username() != null ? request.username().trim() : "";
         String device = request.device();
@@ -144,6 +174,11 @@ public class InternalAuthServiceImpl implements InternalAuthService {
 
         if (userOpt.isEmpty()) {
             log.warn("[INTERNAL_LOGIN_REJECTED] User not found in application DB: loginIdentifier='{}'{}", loginIdentifier, clientInfo);
+            if (loginSessionTrackingService != null) {
+                loginSessionTrackingService.recordLoginFailure(
+                        null, loginIdentifier, "CUTTING_APP", request.clientVersion(), device, ipAddress,
+                        "LOGIN_FAILED", "USER_NOT_FOUND", "User not found" + clientInfo);
+            }
             throw new UnauthorizedException("Invalid username or password");
         }
 
@@ -153,6 +188,11 @@ public class InternalAuthServiceImpl implements InternalAuthService {
         if (!user.isEnabled() || user.isDeleted() || user.getKeycloakUserId() == null) {
             log.warn("[INTERNAL_LOGIN_REJECTED] Inactive, deleted or unlinked user: id={}, username='{}', email='{}', enabled={}, deleted={}{}",
                     user.getId(), user.getUsername(), user.getEmail(), user.isEnabled(), user.isDeleted(), clientInfo);
+            if (loginSessionTrackingService != null) {
+                loginSessionTrackingService.recordLoginFailure(
+                        user, user.getUsername(), "CUTTING_APP", request.clientVersion(), device, ipAddress,
+                        "LOGIN_FAILED", "USER_DISABLED_OR_UNLINKED", "Inactive, deleted or unlinked user" + clientInfo);
+            }
             throw new UnauthorizedException("Invalid username or password");
         }
 
@@ -164,6 +204,11 @@ public class InternalAuthServiceImpl implements InternalAuthService {
             String details = String.format("targetUserId=%d, oldExpirationDate=%s, reason=ACCOUNT_EXPIRED%s",
                     user.getId(), user.getExpirationDate(), clientInfo);
             auditLogService.log(user.getUsername(), userRoleName, "USER_LOGIN_BLOCKED_EXPIRED", "User", user.getId(), details);
+            if (loginSessionTrackingService != null) {
+                loginSessionTrackingService.recordLoginFailure(
+                        user, user.getUsername(), "CUTTING_APP", request.clientVersion(), device, ipAddress,
+                        "LOGIN_BLOCKED_EXPIRED", "USER_ACCOUNT_EXPIRED", details);
+            }
             throw new UserAccountExpiredException();
         }
 
@@ -195,15 +240,25 @@ public class InternalAuthServiceImpl implements InternalAuthService {
                 tokenResponse = response.getBody();
             } else {
                 log.warn("[INTERNAL_LOGIN_FAILED] Non-2xx response from Keycloak for user '{}': status={}{}", keycloakUser, response.getStatusCode(), clientInfo);
-                auditLogService.log(user.getUsername(), user.getRole() != null ? user.getRole().name() : "USER",
-                        "LOGIN_FAILED", "User", user.getId(), "Keycloak returned " + response.getStatusCode() + clientInfo);
+                String failDetails = "Keycloak returned " + response.getStatusCode() + clientInfo;
+                auditLogService.log(user.getUsername(), userRoleName, "LOGIN_FAILED", "User", user.getId(), failDetails);
+                if (loginSessionTrackingService != null) {
+                    loginSessionTrackingService.recordLoginFailure(
+                            user, user.getUsername(), "CUTTING_APP", request.clientVersion(), device, ipAddress,
+                            "LOGIN_FAILED", "BAD_CREDENTIALS", failDetails);
+                }
                 throw new UnauthorizedException("Invalid username or password");
             }
         } catch (HttpClientErrorException e) {
             if (e.getStatusCode().value() == 400 || e.getStatusCode().value() == 401) {
                 log.warn("[INTERNAL_LOGIN_FAILED] Invalid credentials for user '{}': {}{}", keycloakUser, e.getMessage(), clientInfo);
-                auditLogService.log(user.getUsername(), user.getRole() != null ? user.getRole().name() : "USER",
-                        "LOGIN_FAILED", "User", user.getId(), "Invalid credentials" + clientInfo);
+                String failDetails = "Invalid credentials" + clientInfo;
+                auditLogService.log(user.getUsername(), userRoleName, "LOGIN_FAILED", "User", user.getId(), failDetails);
+                if (loginSessionTrackingService != null) {
+                    loginSessionTrackingService.recordLoginFailure(
+                            user, user.getUsername(), "CUTTING_APP", request.clientVersion(), device, ipAddress,
+                            "LOGIN_FAILED", "BAD_CREDENTIALS", failDetails);
+                }
                 throw new UnauthorizedException("Invalid username or password");
             }
             log.error("[INTERNAL_LOGIN_ERROR] Keycloak client error during login for user '{}': {}{}", keycloakUser, e.getMessage(), clientInfo);
@@ -244,11 +299,10 @@ public class InternalAuthServiceImpl implements InternalAuthService {
         Long expiresIn = tokenResponse.containsKey("expires_in") ? ((Number) tokenResponse.get("expires_in")).longValue() : 3600L;
         Long refreshExpiresIn = refreshExpiresIn(tokenResponse);
 
+        String sessionId = TokenClaims.sessionId(accessToken);
+
         // 4b. F-57: gắn phiên vào máy. Đủ số máy → huỷ ngay phiên Keycloak vừa tạo rồi báo SESSION_LIMIT
-        // F-01: với grant offline_access, sid của access/refresh token chính là mã offline session —
-        //       lưu sid này thì verifyOnRefresh vẫn khớp, không cần khoá riêng
         if (userDeviceService.isEnforced()) {
-            String sessionId = TokenClaims.sessionId(accessToken);
             if (sessionId == null) {
                 keycloakLogoutQuietly(refreshToken, clientInfo);
                 log.error("[INTERNAL_LOGIN_ERROR] Keycloak token has no sid claim for user '{}'{}", user.getUsername(), clientInfo);
@@ -256,7 +310,7 @@ public class InternalAuthServiceImpl implements InternalAuthService {
             }
             try {
                 userDeviceService.bindOnLogin(user,
-                        new UserDeviceService.DeviceContext(device.trim(), request.deviceLabel(), request.platform(), ipAddress),
+                        new UserDeviceService.DeviceContext(device.trim(), request.deviceLabel(), request.platform(), ipAddress, request.clientVersion()),
                         sessionId);
             } catch (ForbiddenException e) {
                 keycloakLogoutQuietly(refreshToken, clientInfo);
@@ -264,9 +318,50 @@ public class InternalAuthServiceImpl implements InternalAuthService {
             }
         }
 
-        // 5. Audit log successful login
-        auditLogService.log(user.getUsername(), roleStr, "LOGIN_SUCCESS", "User", user.getId(),
-                "Client máy cắt đăng nhập thành công: " + (user.getEmail() != null ? user.getEmail() : user.getUsername()) + clientInfo);
+        // 5. Update last_login_at (UTC) + last_seen_at AFTER all checks & device binding succeed
+        Long deviceRegId = null;
+        String resolvedDeviceName = request.deviceLabel();
+        if (userDeviceRepository != null && StringUtils.hasText(device)) {
+            Optional<UserDevice> devOpt = userDeviceRepository.findByUserIdAndDeviceId(user.getId(), device.trim());
+            if (devOpt.isPresent()) {
+                deviceRegId = devOpt.get().getId();
+                if (StringUtils.hasText(devOpt.get().getDeviceName())) {
+                    resolvedDeviceName = devOpt.get().getDeviceName();
+                }
+            }
+        }
+
+        String loginDetails = "Client máy cắt đăng nhập thành công: " + (user.getEmail() != null ? user.getEmail() : user.getUsername()) + clientInfo;
+        if (loginSessionTrackingService != null) {
+            loginSessionTrackingService.recordLoginSuccess(
+                    user,
+                    "CUTTING_APP",
+                    request.clientVersion(),
+                    StringUtils.hasText(device) ? device.trim() : null,
+                    deviceRegId,
+                    resolvedDeviceName,
+                    sessionId,
+                    ipAddress,
+                    loginDetails
+            );
+        } else {
+            LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC);
+            userRepository.updateLastLoginAtIfNewer(user.getId(), nowUtc);
+            userRepository.updateLastSeenAtIfNewer(user.getId(), nowUtc);
+            if (user.getLastLoginAt() == null || user.getLastLoginAt().isBefore(nowUtc)) {
+                user.setLastLoginAt(nowUtc);
+            }
+            if (user.getLastSeenAt() == null || user.getLastSeenAt().isBefore(nowUtc)) {
+                user.setLastSeenAt(nowUtc);
+            }
+        }
+
+        if (keycloakSessionService != null) {
+            keycloakSessionService.evictCache();
+        }
+
+        // 6. Audit log successful login
+        auditLogService.log(user.getUsername(), roleStr, "LOGIN_SUCCESS", "User", user.getId(), loginDetails);
 
         log.info("[INTERNAL_LOGIN_SUCCESS] User '{}' (email='{}', id={}, dealerId={}) successfully logged in via Client app{}",
                 user.getUsername(), user.getEmail(), user.getId(), dealerId, clientInfo);
@@ -335,8 +430,13 @@ public class InternalAuthServiceImpl implements InternalAuthService {
         Long expiresIn = tokenResponse.containsKey("expires_in") ? ((Number) tokenResponse.get("expires_in")).longValue() : 3600L;
         Long refreshExpiresIn = refreshExpiresIn(tokenResponse);
 
-        // Extract user from access token payload
+        // Extract user from access token payload (never updates lastLoginAt on refresh!)
         User user = extractAndValidateUser(accessToken);
+        if (loginSessionTrackingService != null) {
+            loginSessionTrackingService.touchUserHeartbeat(user, "CUTTING_APP", ipAddress);
+        } else {
+            userRepository.updateLastSeenAtIfNewer(user.getId(), LocalDateTime.now(ZoneOffset.UTC));
+        }
 
         Long dealerId = (user.getDealer() != null) ? user.getDealer().getId() : null;
         String dealerName = (user.getDealer() != null) ? user.getDealer().getName() : null;
@@ -370,10 +470,14 @@ public class InternalAuthServiceImpl implements InternalAuthService {
     public InternalLogoutResponse logout(InternalLogoutRequest request) {
         String refreshToken = (request != null && request.refreshToken() != null) ? request.refreshToken().trim() : null;
         String clientInfo = (request != null) ? formatClientInfo(request.device(), request.ipAddress()) : "";
+        String deviceId = (request != null && StringUtils.hasText(request.device())) ? request.device().trim() : null;
+        String ipAddress = (request != null && StringUtils.hasText(request.ipAddress())) ? request.ipAddress().trim() : null;
+        String clientVersion = request != null ? request.clientVersion() : null;
 
         String username = "anonymous";
         String roleStr = "USER";
         Long userId = null;
+        User resolvedUser = null;
 
         // 1. Check if caller has an active JWT bearer token
         Optional<Jwt> currentJwtOpt = currentUserService.getCurrentJwt();
@@ -384,20 +488,41 @@ public class InternalAuthServiceImpl implements InternalAuthService {
                 username = jwt.getSubject();
             }
             try {
-                User currentUser = currentUserService.getCurrentUser();
-                userId = currentUser.getId();
-                roleStr = currentUser.getRole() != null ? currentUser.getRole().name() : "USER";
+                resolvedUser = currentUserService.getCurrentUser();
+                userId = resolvedUser.getId();
+                roleStr = resolvedUser.getRole() != null ? resolvedUser.getRole().name() : "USER";
             } catch (Exception ignored) {
             }
         }
 
-        // F-57: máy vẫn giữ chỗ, chỉ bỏ liên kết với phiên sắp chấm dứt
         String sessionId = currentJwtOpt.map(jwt -> jwt.getClaimAsString("sid"))
                 .orElseGet(() -> TokenClaims.sessionId(refreshToken));
+
+        // Capture device metadata BEFORE releaseSession clears keycloakSessionId
+        Long deviceRegId = null;
+        String deviceName = null;
+        if (userDeviceRepository != null && StringUtils.hasText(sessionId)) {
+            Optional<UserDevice> devOpt = userDeviceRepository.findByKeycloakSessionId(sessionId);
+            if (devOpt.isPresent()) {
+                UserDevice d = devOpt.get();
+                deviceRegId = d.getId();
+                deviceName = d.getDeviceName();
+                if (deviceId == null) {
+                    deviceId = d.getDeviceId();
+                }
+                if (resolvedUser == null && d.getUser() != null) {
+                    resolvedUser = d.getUser();
+                    userId = resolvedUser.getId();
+                    username = resolvedUser.getUsername();
+                    roleStr = resolvedUser.getRole() != null ? resolvedUser.getRole().name() : "USER";
+                }
+            }
+        }
+
+        // F-57: máy vẫn giữ chỗ, chỉ bỏ liên kết với phiên sắp chấm dứt
         userDeviceService.releaseSession(sessionId);
 
-        // 2. Thu hồi refresh token qua revocation endpoint (RFC 7009) — logout endpoint của Keycloak
-        //    không chắc xoá offline session, còn revoke thì gỡ được cả offline token (F-01)
+        // 2. Thu hồi refresh token qua revocation endpoint (RFC 7009) + xoá session trên Keycloak nếu có sid
         if (refreshToken != null && !refreshToken.isBlank()) {
             try {
                 MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
@@ -414,14 +539,13 @@ public class InternalAuthServiceImpl implements InternalAuthService {
 
                 log.info("[INTERNAL_LOGOUT_KEYCLOAK] Keycloak revoke endpoint responded with status {}{}", response.getStatusCode(), clientInfo);
             } catch (HttpClientErrorException e) {
-                // Keycloak returns 400 if token was already expired or revoked; logout is still successfully acknowledged
                 log.warn("[INTERNAL_LOGOUT_KEYCLOAK] Keycloak token already invalid or expired during logout: {}{}", e.getMessage(), clientInfo);
             } catch (Exception e) {
                 log.error("[INTERNAL_LOGOUT_ERROR] Error during Keycloak revoke call: {}{}", e.getMessage(), clientInfo);
             }
 
-            // If username wasn't resolved from Bearer token, attempt extraction from refresh token payload for audit
-            if ("anonymous".equals(username)) {
+            // If user wasn't resolved from Bearer token, attempt extraction from refresh token payload
+            if (resolvedUser == null) {
                 try {
                     String[] parts = refreshToken.split("\\.");
                     if (parts.length >= 2) {
@@ -433,10 +557,13 @@ public class InternalAuthServiceImpl implements InternalAuthService {
                             username = prefUser;
                         }
                         if (sub != null) {
-                            userRepository.findByKeycloakUserId(sub).ifPresent(u -> {
-                                auditLogService.log(u.getUsername(), u.getRole() != null ? u.getRole().name() : "USER",
-                                        "LOGOUT", "User", u.getId(), "Client máy cắt đăng xuất: " + (u.getEmail() != null ? u.getEmail() : u.getUsername()) + clientInfo);
-                            });
+                            Optional<User> subUser = userRepository.findByKeycloakUserId(sub);
+                            if (subUser.isPresent()) {
+                                resolvedUser = subUser.get();
+                                userId = resolvedUser.getId();
+                                username = resolvedUser.getUsername();
+                                roleStr = resolvedUser.getRole() != null ? resolvedUser.getRole().name() : "USER";
+                            }
                         }
                     }
                 } catch (Exception ignored) {
@@ -444,9 +571,46 @@ public class InternalAuthServiceImpl implements InternalAuthService {
             }
         }
 
+        if (StringUtils.hasText(sessionId)) {
+            keycloakUserService.deleteSession(sessionId);
+        }
+        if (keycloakSessionService != null) {
+            keycloakSessionService.evictCache();
+        }
+
+        if (resolvedUser != null && userDeviceRepository != null && deviceRegId == null && StringUtils.hasText(deviceId)) {
+            Optional<UserDevice> devOpt = userDeviceRepository.findByUserIdAndDeviceId(resolvedUser.getId(), deviceId);
+            if (devOpt.isPresent()) {
+                deviceRegId = devOpt.get().getId();
+                deviceName = devOpt.get().getDeviceName();
+            }
+        }
+
+        String logoutDetails = "Client máy cắt đăng xuất thành công: " + username + clientInfo;
+        if (loginSessionTrackingService != null) {
+            loginSessionTrackingService.recordLogout(
+                    resolvedUser,
+                    username,
+                    roleStr,
+                    "CUTTING_APP",
+                    clientVersion,
+                    deviceId,
+                    deviceRegId,
+                    deviceName,
+                    sessionId,
+                    ipAddress,
+                    logoutDetails
+            );
+        } else if (resolvedUser != null) {
+            LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC);
+            userRepository.updateLastLogoutAtIfNewer(resolvedUser.getId(), nowUtc);
+            if (resolvedUser.getLastLogoutAt() == null || resolvedUser.getLastLogoutAt().isBefore(nowUtc)) {
+                resolvedUser.setLastLogoutAt(nowUtc);
+            }
+        }
+
         if (userId != null) {
-            auditLogService.log(username, roleStr, "LOGOUT", "User", userId,
-                    "Client máy cắt đăng xuất thành công: " + username + clientInfo);
+            auditLogService.log(username, roleStr, "LOGOUT", "User", userId, logoutDetails);
         }
 
         log.info("[INTERNAL_LOGOUT_SUCCESS] User '{}' logged out successfully{}", username, clientInfo);
@@ -523,14 +687,12 @@ public class InternalAuthServiceImpl implements InternalAuthService {
         keycloakUserService.resetPassword(keycloakUserId, newPassword);
 
         // 4b. F-01: mật khẩu đã lộ → thu hồi mọi phiên khác của user (kể cả offline token trên máy ghi nhớ).
-        //     Phiên đang đổi mật khẩu giữ lại để thợ không bị đá ra giữa chừng.
         try {
             String currentSid = currentUserService.getCurrentJwt()
                     .map(jwt -> jwt.getClaimAsString("sid"))
                     .orElse(null);
             userDeviceService.revokeOtherSessions(currentUser, currentSid);
         } catch (Exception e) {
-            // Best-effort: đổi mật khẩu đã xong, phiên còn sót sẽ tự hết hạn theo hạn Keycloak
             log.error("[INTERNAL_CHANGE_PASSWORD_ERROR] Could not revoke other sessions for user '{}': {}{}", username, e.getMessage(), clientInfo);
         }
 

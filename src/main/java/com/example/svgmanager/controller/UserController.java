@@ -53,13 +53,16 @@ public class UserController {
             @Parameter(description = "Filter by enabled status") @RequestParam(required = false) Boolean enabled,
             @Parameter(description = "Filter by expiration status (ALL, VALID, EXPIRED, NO_EXPIRATION)") @RequestParam(required = false) String expirationStatus,
             @Parameter(description = "Filter by dealer ID") @RequestParam(required = false) Long dealerId,
+            @Parameter(description = "Filter by realtime presence status (ONLINE, OFFLINE, UNKNOWN)") @RequestParam(required = false) String presenceStatus,
+            @Parameter(description = "Filter by session status (AUTHENTICATED, LOGGED_OUT, EXPIRED, REVOKED, UNKNOWN)") @RequestParam(required = false) String sessionStatus,
             @Parameter(description = "Page number (0-based)") @RequestParam(defaultValue = "0") int page,
             @Parameter(description = "Page size") @RequestParam(defaultValue = "20") int size,
             @Parameter(description = "Sort field") @RequestParam(defaultValue = "createdAt") String sortBy,
             @Parameter(description = "Sort direction (ASC, DESC)") @RequestParam(defaultValue = "DESC") String sortDirection
     ) {
         String querySearch = org.springframework.util.StringUtils.hasText(search) ? search : username;
-        PageResponse<UserResponse> response = userService.getUsers(querySearch, email, role, enabled, expirationStatus, dealerId, page, size, sortBy, sortDirection);
+        PageResponse<UserResponse> response = userService.getUsers(
+                querySearch, email, role, enabled, expirationStatus, dealerId, presenceStatus, sessionStatus, page, size, sortBy, sortDirection);
         return ResponseEntity.ok(response);
     }
 

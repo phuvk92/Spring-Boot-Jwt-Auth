@@ -48,6 +48,12 @@ public interface UserDeviceRepository extends JpaRepository<UserDevice, Long>, J
     long countStaleDevices(@Param("status") DeviceStatus status, @Param("staleThreshold") LocalDateTime staleThreshold);
 
     /** Máy ACTIVE có lastSeenAt < :staleThreshold (staleDevices) theo đại lý (AGENT scope) */
-    @Query("SELECT COUNT(d) FROM UserDevice d WHERE d.status = :status AND d.lastSeenAt < :staleThreshold AND d.user.dealer.id = :dealerId AND d.user.deleted = false")
+    @Query("SELECT COUNT(d) FROM UserDevice d WHERE d.status = :status AND d.lastSeenAt < :staleThreshold AND d.user.deleted = false AND d.user.dealer.id = :dealerId")
     long countStaleDevicesAndDealerId(@Param("status") DeviceStatus status, @Param("staleThreshold") LocalDateTime staleThreshold, @Param("dealerId") Long dealerId);
+
+    @Query("SELECT d FROM UserDevice d JOIN FETCH d.user u LEFT JOIN FETCH u.dealer WHERE u.deleted = false")
+    List<UserDevice> findAllNonDeletedUsersDevices();
+
+    @Query("SELECT d FROM UserDevice d JOIN FETCH d.user u LEFT JOIN FETCH u.dealer WHERE u.deleted = false AND u.dealer.id = :dealerId")
+    List<UserDevice> findAllNonDeletedUsersDevicesByDealerId(@Param("dealerId") Long dealerId);
 }

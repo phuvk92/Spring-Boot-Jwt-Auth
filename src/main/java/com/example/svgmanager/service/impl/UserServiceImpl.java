@@ -50,11 +50,23 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import com.example.svgmanager.entity.UserDevice;
+import com.example.svgmanager.repository.UserDeviceRepository;
+import com.example.svgmanager.service.KeycloakSessionService;
+import com.example.svgmanager.service.KeycloakSessionService.SessionSnapshot;
+import com.example.svgmanager.service.impl.SessionPresenceEvaluator.UserEvaluation;
+import org.springframework.data.domain.PageImpl;
+
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
 
 @Service
 public class UserServiceImpl implements UserService {
@@ -73,6 +85,25 @@ public class UserServiceImpl implements UserService {
     private final DealerPackageHistoryRepository dealerPackageHistoryRepository;
     private final UserPartCategoryPermissionRepository userPartCategoryPermissionRepository;
     private final PartLibraryCategoryRepository partLibraryCategoryRepository;
+
+    private KeycloakSessionService keycloakSessionService;
+    private SessionPresenceEvaluator sessionPresenceEvaluator;
+    private UserDeviceRepository userDeviceRepository;
+
+    @Autowired(required = false)
+    public void setKeycloakSessionService(KeycloakSessionService keycloakSessionService) {
+        this.keycloakSessionService = keycloakSessionService;
+    }
+
+    @Autowired(required = false)
+    public void setSessionPresenceEvaluator(SessionPresenceEvaluator sessionPresenceEvaluator) {
+        this.sessionPresenceEvaluator = sessionPresenceEvaluator;
+    }
+
+    @Autowired(required = false)
+    public void setUserDeviceRepository(UserDeviceRepository userDeviceRepository) {
+        this.userDeviceRepository = userDeviceRepository;
+    }
 
     public UserServiceImpl(
             UserRepository userRepository,
@@ -319,6 +350,8 @@ public class UserServiceImpl implements UserService {
             Boolean enabled,
             String expirationStatus,
             Long dealerId,
+            String presenceStatus,
+            String sessionStatus,
             int page,
             int size,
             String sortBy,
@@ -330,7 +363,9 @@ public class UserServiceImpl implements UserService {
 
         Sort.Direction direction = "ASC".equalsIgnoreCase(sortDirection) ? Sort.Direction.ASC : Sort.Direction.DESC;
         String validSortBy = org.springframework.util.StringUtils.hasText(sortBy) ? sortBy : "createdAt";
-        Pageable pageable = PageRequest.of(Math.max(0, page), Math.max(1, size), Sort.by(direction, validSortBy));
+        Sort sort = Sort.by(direction, validSortBy);
+        int safePage = Math.max(0, page);
+        int safeSize = Math.max(1, size);
 
         Specification<User> spec = buildUserSpecification(
                 username,
@@ -344,15 +379,70 @@ public class UserServiceImpl implements UserService {
                 currentUser
         );
 
-        Page<User> usersPage = userRepository.findAll(spec, pageable);
-        return PageResponse.of(usersPage.map(userMapper::toUserResponse));
+        SessionSnapshot snapshot = keycloakSessionService != null
+                ? keycloakSessionService.getSnapshot()
+                : SessionSnapshot.unverified(LocalDateTime.now(ZoneOffset.UTC));
+
+        Map<Long, List<UserDevice>> devicesByUser = (userDeviceRepository != null && sessionPresenceEvaluator != null)
+                ? userDeviceRepository.findAllNonDeletedUsersDevices().stream()
+                        .filter(d -> d.getUser() != null)
+                        .collect(Collectors.groupingBy(d -> d.getUser().getId()))
+                : Collections.emptyMap();
+
+        boolean hasPresenceFilter = org.springframework.util.StringUtils.hasText(presenceStatus)
+                && !"ALL".equalsIgnoreCase(presenceStatus.trim());
+        boolean hasSessionFilter = org.springframework.util.StringUtils.hasText(sessionStatus)
+                && !"ALL".equalsIgnoreCase(sessionStatus.trim());
+
+        if (!hasPresenceFilter && !hasSessionFilter) {
+            Pageable pageable = PageRequest.of(safePage, safeSize, sort);
+            Page<User> usersPage = userRepository.findAll(spec, pageable);
+            return PageResponse.of(usersPage.map(u -> enrichUserResponse(u, devicesByUser.getOrDefault(u.getId(), List.of()), snapshot)));
+        }
+
+        String targetPresence = hasPresenceFilter ? presenceStatus.trim().toUpperCase() : null;
+        String targetSession = hasSessionFilter ? sessionStatus.trim().toUpperCase() : null;
+
+        List<UserResponse> filtered = userRepository.findAll(spec, sort).stream()
+                .map(u -> enrichUserResponse(u, devicesByUser.getOrDefault(u.getId(), List.of()), snapshot))
+                .filter(dto -> targetPresence == null || targetPresence.equalsIgnoreCase(dto.getPresenceStatus()))
+                .filter(dto -> targetSession == null || targetSession.equalsIgnoreCase(dto.getSessionStatus()))
+                .toList();
+
+        int fromIndex = Math.min(safePage * safeSize, filtered.size());
+        int toIndex = Math.min(fromIndex + safeSize, filtered.size());
+        List<UserResponse> slice = filtered.subList(fromIndex, toIndex);
+        Page<UserResponse> resultPage = new PageImpl<>(slice, PageRequest.of(safePage, safeSize, sort), filtered.size());
+        return PageResponse.of(resultPage);
     }
 
     @Override
     @Transactional(readOnly = true)
     public UserResponse getUserById(Long id) {
         User user = findScopedUserById(id);
-        return userMapper.toUserResponse(user);
+        SessionSnapshot snapshot = keycloakSessionService != null
+                ? keycloakSessionService.getSnapshot()
+                : SessionSnapshot.unverified(LocalDateTime.now(ZoneOffset.UTC));
+        List<UserDevice> devices = userDeviceRepository != null
+                ? userDeviceRepository.findByUserIdOrderByStatusAscLastSeenAtDesc(user.getId())
+                : Collections.emptyList();
+        return enrichUserResponse(user, devices, snapshot);
+    }
+
+    private UserResponse enrichUserResponse(User user, List<UserDevice> devices, SessionSnapshot snapshot) {
+        UserResponse response = userMapper.toUserResponse(user);
+        if (response != null && sessionPresenceEvaluator != null) {
+            UserEvaluation eval = sessionPresenceEvaluator.evaluateUser(user, devices, snapshot);
+            response.setSessionStatus(eval.sessionStatus());
+            response.setPresenceStatus(eval.presenceStatus());
+            response.setActiveSessionCount(eval.activeSessionCount());
+            response.setSessionStartedAt(eval.sessionStartedAt());
+            response.setSessionLastAccessAt(eval.sessionLastAccessAt());
+            response.setClientTypes(eval.clientTypes());
+            response.setSessionCheckedAt(eval.checkedAt());
+            response.setSessionVerified(eval.sessionVerified());
+        }
+        return response;
     }
 
     @Override

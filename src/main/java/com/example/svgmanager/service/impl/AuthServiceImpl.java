@@ -4,6 +4,7 @@ import com.example.svgmanager.util.PasswordUtils;
 
 import com.example.svgmanager.dto.request.ChangePasswordRequest;
 import com.example.svgmanager.dto.request.LoginRequest;
+import com.example.svgmanager.dto.request.LogoutRequest;
 import com.example.svgmanager.dto.request.RefreshTokenRequest;
 import com.example.svgmanager.dto.request.UpdateProfileRequest;
 import com.example.svgmanager.dto.response.AuthResponse;
@@ -17,12 +18,15 @@ import com.example.svgmanager.exception.ErrorCodes;
 import com.example.svgmanager.exception.ForbiddenException;
 import com.example.svgmanager.exception.ServiceUnavailableException;
 import com.example.svgmanager.exception.UnauthorizedException;
+import com.example.svgmanager.exception.UserAccountExpiredException;
 import com.example.svgmanager.mapper.UserMapper;
 import com.example.svgmanager.repository.UserRepository;
 import com.example.svgmanager.security.CurrentUserService;
-import com.example.svgmanager.service.AuthService;
 import com.example.svgmanager.service.AuditLogService;
-import com.example.svgmanager.exception.UserAccountExpiredException;
+import com.example.svgmanager.service.AuthService;
+import com.example.svgmanager.service.KeycloakSessionService;
+import com.example.svgmanager.service.KeycloakUserService;
+import com.example.svgmanager.service.LoginSessionTrackingService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
@@ -30,13 +34,18 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
+import org.springframework.util.StringUtils;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -72,7 +81,11 @@ public class AuthServiceImpl implements AuthService {
     private final RestClient restClient;
     private final AuditLogService auditLogService;
 
-        public AuthServiceImpl(
+    private LoginSessionTrackingService loginSessionTrackingService;
+    private KeycloakSessionService keycloakSessionService;
+    private KeycloakUserService keycloakUserService;
+
+    public AuthServiceImpl(
             UserRepository userRepository,
             UserMapper userMapper,
             CurrentUserService currentUserService,
@@ -118,12 +131,42 @@ public class AuthServiceImpl implements AuthService {
         this.auditLogService = auditLogService;
     }
 
+    @Autowired(required = false)
+    public void setLoginSessionTrackingService(LoginSessionTrackingService loginSessionTrackingService) {
+        this.loginSessionTrackingService = loginSessionTrackingService;
+    }
+
+    @Autowired(required = false)
+    public void setKeycloakSessionService(KeycloakSessionService keycloakSessionService) {
+        this.keycloakSessionService = keycloakSessionService;
+    }
+
+    @Autowired(required = false)
+    public void setKeycloakUserService(KeycloakUserService keycloakUserService) {
+        this.keycloakUserService = keycloakUserService;
+    }
+
     @Override
-    @Transactional
+    @Transactional(noRollbackFor = {
+            UnauthorizedException.class,
+            ForbiddenException.class,
+            BadRequestException.class,
+            UserAccountExpiredException.class
+    })
     public AuthResponse login(LoginRequest request) {
+        return login(request, null);
+    }
+
+    @Override
+    @Transactional(noRollbackFor = {
+            UnauthorizedException.class,
+            ForbiddenException.class,
+            BadRequestException.class,
+            UserAccountExpiredException.class
+    })
+    public AuthResponse login(LoginRequest request, String clientIp) {
         log.info("Attempting login for user: {}", request.getUsername());
 
-        // Pre-check expiration: if user exists in DB and is expired, reject before calling Keycloak (ADMIN is ignored)
         String loginIdentifier = request.getUsername() != null ? request.getUsername().trim() : "";
         Optional<User> userOpt = userRepository.findByUsername(loginIdentifier);
         if (userOpt.isEmpty()) {
@@ -133,10 +176,15 @@ public class AuthServiceImpl implements AuthService {
             User user = userOpt.get();
             if (user.getRole() != Role.ADMIN && user.isExpired()) {
                 log.warn("[LOGIN_REJECTED_EXPIRED] User '{}' account has expired on {}", user.getUsername(), user.getExpirationDate());
+                String details = String.format("targetUserId=%d, oldExpirationDate=%s, reason=ACCOUNT_EXPIRED",
+                        user.getId(), user.getExpirationDate());
                 if (auditLogService != null) {
-                    String details = String.format("targetUserId=%d, oldExpirationDate=%s, reason=ACCOUNT_EXPIRED",
-                            user.getId(), user.getExpirationDate());
                     auditLogService.log(user.getUsername(), user.getRole().name(), "USER_LOGIN_BLOCKED_EXPIRED", "User", user.getId(), details);
+                }
+                if (loginSessionTrackingService != null) {
+                    loginSessionTrackingService.recordLoginFailure(
+                            user, user.getUsername(), "WEB", null, null, clientIp,
+                            "LOGIN_BLOCKED_EXPIRED", "USER_ACCOUNT_EXPIRED", details);
                 }
                 throw new UserAccountExpiredException();
             }
@@ -148,7 +196,17 @@ public class AuthServiceImpl implements AuthService {
         formData.add("username", request.getUsername());
         formData.add("password", PasswordUtils.trimPassword(request.getPassword()));
 
-        return exchangeToken(formData);
+        try {
+            return exchangeToken(formData, true, clientIp);
+        } catch (UnauthorizedException e) {
+            if (loginSessionTrackingService != null) {
+                loginSessionTrackingService.recordLoginFailure(
+                        userOpt.orElse(null), loginIdentifier, "WEB", null, null, clientIp,
+                        "LOGIN_FAILED", e.getCode() != null ? e.getCode() : "BAD_CREDENTIALS",
+                        "Web login failed: " + e.getMessage());
+            }
+            throw e;
+        }
     }
 
     @Override
@@ -163,10 +221,104 @@ public class AuthServiceImpl implements AuthService {
         formData.add("client_id", clientId);
         formData.add("refresh_token", request.getRefreshToken());
 
-        return exchangeToken(formData);
+        // Never update lastLoginAt on refresh_token grant
+        return exchangeToken(formData, false, null);
     }
 
-    private AuthResponse exchangeToken(MultiValueMap<String, String> formData) {
+    @Override
+    @Transactional
+    public MessageResponse logout(LogoutRequest request, String clientIp) {
+        String refreshToken = (request != null && StringUtils.hasText(request.refreshToken()))
+                ? request.refreshToken().trim()
+                : null;
+        String clientType = (request != null && StringUtils.hasText(request.clientType()))
+                ? request.clientType().trim().toUpperCase()
+                : "WEB";
+        String clientVersion = request != null ? request.clientVersion() : null;
+
+        String sid = null;
+        String sub = null;
+        String username = null;
+        User user = null;
+
+        Optional<Jwt> jwtOpt = currentUserService.getCurrentJwt();
+        if (jwtOpt.isPresent()) {
+            Jwt jwt = jwtOpt.get();
+            sid = jwt.getClaimAsString("sid");
+            sub = jwt.getSubject();
+            username = jwt.getClaimAsString("preferred_username");
+            try {
+                user = currentUserService.getCurrentUser();
+            } catch (Exception ignored) {
+            }
+        }
+
+        if (refreshToken != null) {
+            JsonNode claims = parseJwtPayload(refreshToken);
+            if (claims != null) {
+                if (!StringUtils.hasText(sid)) {
+                    sid = claims.path("sid").asText(null);
+                }
+                if (!StringUtils.hasText(sub)) {
+                    sub = claims.path("sub").asText(null);
+                }
+                if (!StringUtils.hasText(username)) {
+                    username = claims.path("preferred_username").asText(null);
+                }
+            }
+            endKeycloakSessionQuietly(refreshToken);
+            revokeKeycloakTokenQuietly(refreshToken);
+        }
+
+        if (user == null) {
+            if (StringUtils.hasText(sub)) {
+                user = userRepository.findByKeycloakUserId(sub).orElse(null);
+            }
+            if (user == null && StringUtils.hasText(username)) {
+                user = userRepository.findByUsername(username).orElse(null);
+            }
+        }
+
+        if (StringUtils.hasText(sid) && keycloakUserService != null) {
+            keycloakUserService.deleteSession(sid);
+        }
+
+        if (keycloakSessionService != null) {
+            keycloakSessionService.evictCache();
+        }
+
+        String effectiveUsername = user != null ? user.getUsername() : (StringUtils.hasText(username) ? username : "anonymous");
+        String effectiveRole = (user != null && user.getRole() != null) ? user.getRole().name() : null;
+
+        if (loginSessionTrackingService != null) {
+            loginSessionTrackingService.recordLogout(
+                    user,
+                    effectiveUsername,
+                    effectiveRole,
+                    clientType,
+                    clientVersion,
+                    null,
+                    null,
+                    null,
+                    sid,
+                    clientIp,
+                    "Web portal logout"
+            );
+        } else if (user != null) {
+            LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC);
+            user.setLastLogoutAt(nowUtc);
+            userRepository.save(user);
+        }
+
+        if (auditLogService != null && user != null) {
+            auditLogService.log(effectiveUsername, effectiveRole != null ? effectiveRole : "ADMIN",
+                    "LOGOUT", "User", user.getId(), "Đăng xuất Web Portal");
+        }
+
+        return MessageResponse.of("Logged out successfully");
+    }
+
+    private AuthResponse exchangeToken(MultiValueMap<String, String> formData, boolean updateLastLogin, String clientIp) {
         try {
             log.info("Requesting Keycloak token from {}", tokenUri);
             ResponseEntity<Map> response = restClient.post()
@@ -184,31 +336,62 @@ public class AuthServiceImpl implements AuthService {
                 Number expiresInNum = (Number) body.getOrDefault("expires_in", 3600);
                 Long expiresIn = expiresInNum.longValue();
 
-                UserSummaryResponse summary = extractAndSyncUser(accessToken);
+                JsonNode payload = parseJwtPayload(accessToken);
+                String sid = payload != null ? payload.path("sid").asText(null) : null;
+                User syncedUser = resolveOrSyncUser(payload);
 
-                // Check account expiration after token exchange
-                if (summary != null && summary.getRole() != Role.ADMIN) {
-                    Optional<User> uOpt = userRepository.findById(summary.getId());
-                    if (uOpt.isPresent() && uOpt.get().isExpired()) {
-                        endKeycloakSessionQuietly(refreshToken);
-                        log.warn("[LOGIN_REJECTED_EXPIRED] User '{}' account has expired on {}", summary.getUsername(), uOpt.get().getExpirationDate());
-                        if (auditLogService != null) {
-                            String details = String.format("targetUserId=%d, oldExpirationDate=%s, reason=ACCOUNT_EXPIRED",
-                                    uOpt.get().getId(), uOpt.get().getExpirationDate());
-                            auditLogService.log(summary.getUsername(), summary.getRole().name(), "USER_LOGIN_BLOCKED_EXPIRED", "User", uOpt.get().getId(), details);
-                        }
-                        throw new UserAccountExpiredException();
+                // Validate expiration & Web role restriction BEFORE recording login / updating lastLoginAt
+                if (syncedUser != null && syncedUser.getRole() != Role.ADMIN && syncedUser.isExpired()) {
+                    endKeycloakSessionQuietly(refreshToken);
+                    log.warn("[LOGIN_REJECTED_EXPIRED] User '{}' account has expired on {}", syncedUser.getUsername(), syncedUser.getExpirationDate());
+                    String details = String.format("targetUserId=%d, oldExpirationDate=%s, reason=ACCOUNT_EXPIRED",
+                            syncedUser.getId(), syncedUser.getExpirationDate());
+                    if (auditLogService != null) {
+                        auditLogService.log(syncedUser.getUsername(), syncedUser.getRole().name(),
+                                "USER_LOGIN_BLOCKED_EXPIRED", "User", syncedUser.getId(), details);
                     }
+                    if (loginSessionTrackingService != null) {
+                        loginSessionTrackingService.recordLoginFailure(
+                                syncedUser, syncedUser.getUsername(), "WEB", null, null, clientIp,
+                                "LOGIN_BLOCKED_EXPIRED", "USER_ACCOUNT_EXPIRED", details);
+                    }
+                    throw new UserAccountExpiredException();
                 }
 
                 // F-57 (Q1 chốt 28/09): thợ chỉ dùng phần mềm cắt — nơi phiên bị giới hạn theo máy.
-                // Cho thợ vào web là mở đường vòng qua giới hạn thiết bị.
-                if (summary != null && summary.getRole() == Role.USER) {
+                if (syncedUser != null && syncedUser.getRole() == Role.USER) {
                     endKeycloakSessionQuietly(refreshToken);
-                    log.warn("[WEB_LOGIN_REJECTED] USER '{}' tried to sign in to the admin web", summary.getUsername());
+                    log.warn("[WEB_LOGIN_REJECTED] USER '{}' tried to sign in to the admin web", syncedUser.getUsername());
+                    if (loginSessionTrackingService != null) {
+                        loginSessionTrackingService.recordLoginFailure(
+                                syncedUser, syncedUser.getUsername(), "WEB", null, null, clientIp,
+                                "LOGIN_WEB_FORBIDDEN", ErrorCodes.USER_WEB_LOGIN_FORBIDDEN,
+                                "Tài khoản thợ bị từ chối đăng nhập Web Portal");
+                    }
                     throw new ForbiddenException("Tài khoản thợ chỉ dùng trong phần mềm cắt.",
                             ErrorCodes.USER_WEB_LOGIN_FORBIDDEN);
                 }
+
+                if (syncedUser != null) {
+                    if (updateLastLogin) {
+                        if (loginSessionTrackingService != null) {
+                            loginSessionTrackingService.recordLoginSuccess(
+                                    syncedUser, "WEB", null, null, null, null, sid, clientIp, "Web Portal login");
+                        } else {
+                            LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC);
+                            syncedUser.setLastLoginAt(nowUtc);
+                            syncedUser.setLastSeenAt(nowUtc);
+                            syncedUser = userRepository.save(syncedUser);
+                        }
+                        if (keycloakSessionService != null) {
+                            keycloakSessionService.evictCache();
+                        }
+                    } else if (loginSessionTrackingService != null) {
+                        loginSessionTrackingService.touchUserHeartbeat(syncedUser, "WEB", clientIp);
+                    }
+                }
+
+                UserSummaryResponse summary = syncedUser != null ? userMapper.toUserSummaryResponse(syncedUser) : null;
 
                 return AuthResponse.builder()
                         .accessToken(accessToken)
@@ -251,15 +434,47 @@ public class AuthServiceImpl implements AuthService {
         }
     }
 
-    private UserSummaryResponse extractAndSyncUser(String accessToken) {
+    private void revokeKeycloakTokenQuietly(String refreshToken) {
+        if (refreshToken == null || refreshToken.isBlank()) {
+            return;
+        }
         try {
-            String[] parts = accessToken.split("\\.");
+            MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
+            form.add("client_id", clientId);
+            form.add("token", refreshToken);
+            form.add("token_type_hint", "refresh_token");
+            restClient.post()
+                    .uri(tokenUri.replaceFirst("/token$", "/revoke"))
+                    .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                    .body(form)
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (Exception e) {
+            log.debug("Could not revoke Keycloak token: {}", e.getMessage());
+        }
+    }
+
+    private JsonNode parseJwtPayload(String jwt) {
+        try {
+            if (!StringUtils.hasText(jwt)) {
+                return null;
+            }
+            String[] parts = jwt.split("\\.");
             if (parts.length < 2) {
                 return null;
             }
-            String payloadJson = new String(Base64.getUrlDecoder().decode(parts[1]));
-            JsonNode payload = objectMapper.readTree(payloadJson);
+            String payloadJson = new String(Base64.getUrlDecoder().decode(parts[1]), StandardCharsets.UTF_8);
+            return objectMapper.readTree(payloadJson);
+        } catch (Exception e) {
+            return null;
+        }
+    }
 
+    private User resolveOrSyncUser(JsonNode payload) {
+        if (payload == null) {
+            return null;
+        }
+        try {
             String sub = payload.path("sub").asText();
             String username = payload.path("preferred_username").asText(sub);
             String email = payload.path("email").asText(username + "@keycloak.local");
@@ -278,14 +493,12 @@ public class AuthServiceImpl implements AuthService {
                 }
             }
 
-            // Sync user in database
             User user = userRepository.findByKeycloakUserId(sub).orElse(null);
             if (user == null) {
                 user = userRepository.findByUsername(username).orElse(null);
                 if (user != null) {
                     user.setKeycloakUserId(sub);
                     user.setRole(role);
-                    user.setLastLoginAt(java.time.LocalDateTime.now());
                     user = userRepository.save(user);
                 } else {
                     user = User.builder()
@@ -295,18 +508,13 @@ public class AuthServiceImpl implements AuthService {
                             .role(role)
                             .enabled(true)
                             .build();
-                    user.setLastLoginAt(java.time.LocalDateTime.now());
                     user = userRepository.save(user);
                 }
-            } else {
-                if (user.getRole() != role) {
-                    user.setRole(role);
-                }
-                user.setLastLoginAt(java.time.LocalDateTime.now());
+            } else if (user.getRole() != role) {
+                user.setRole(role);
                 user = userRepository.save(user);
             }
-
-            return userMapper.toUserSummaryResponse(user);
+            return user;
         } catch (Exception e) {
             log.warn("Failed to parse user claims from token: {}", e.getMessage());
             return null;

@@ -2,6 +2,7 @@ package com.example.svgmanager.controller;
 
 import com.example.svgmanager.dto.request.ChangePasswordRequest;
 import com.example.svgmanager.dto.request.LoginRequest;
+import com.example.svgmanager.dto.request.LogoutRequest;
 import com.example.svgmanager.dto.request.RefreshTokenRequest;
 import com.example.svgmanager.dto.response.AuthResponse;
 import com.example.svgmanager.dto.response.ErrorResponse;
@@ -15,13 +16,15 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
+import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping("/api/auth")
-@Tag(name = "Authentication", description = "Endpoints for user login, token refresh, and user profile")
+@Tag(name = "Authentication", description = "Endpoints for user login, logout, token refresh, and user profile")
 public class AuthController {
 
     private final AuthService authService;
@@ -40,12 +43,26 @@ public class AuthController {
             @ApiResponse(responseCode = "401", description = "Invalid credentials",
                     content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     })
-    public ResponseEntity<AuthResponse> login(@Valid @RequestBody LoginRequest request) {
-        AuthResponse response = authService.login(request);
+    public ResponseEntity<AuthResponse> login(@Valid @RequestBody LoginRequest request, HttpServletRequest httpRequest) {
+        AuthResponse response = authService.login(request, extractClientIp(httpRequest));
         return ResponseEntity.ok(response);
     }
 
-    @PostMapping("/refresh")
+    @PostMapping("/logout")
+    @Operation(summary = "User Web logout", description = "Ends the Web Keycloak session, updates lastLogoutAt (UTC), and logs structured LOGOUT event (idempotent)")
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200", description = "Logged out successfully",
+                    content = @Content(schema = @Schema(implementation = MessageResponse.class)))
+    })
+    public ResponseEntity<MessageResponse> logout(
+            @RequestBody(required = false) LogoutRequest request,
+            HttpServletRequest httpRequest
+    ) {
+        MessageResponse response = authService.logout(request, extractClientIp(httpRequest));
+        return ResponseEntity.ok(response);
+    }
+
+    @PostMapping({"/refresh", "/refresh-token"})
     @Operation(summary = "Refresh JWT access token", description = "Generates a new access token using a valid refresh token")
     @ApiResponses(value = {
             @ApiResponse(responseCode = "200", description = "Token refreshed successfully",
@@ -94,5 +111,17 @@ public class AuthController {
     public ResponseEntity<MessageResponse> changePassword(@Valid @RequestBody ChangePasswordRequest request) {
         MessageResponse response = authService.changePassword(request);
         return ResponseEntity.ok(response);
+    }
+
+    private static String extractClientIp(HttpServletRequest request) {
+        if (request == null) {
+            return null;
+        }
+        String xff = request.getHeader("X-Forwarded-For");
+        if (StringUtils.hasText(xff)) {
+            int comma = xff.indexOf(',');
+            return (comma > 0 ? xff.substring(0, comma) : xff).trim();
+        }
+        return request.getRemoteAddr();
     }
 }

@@ -70,6 +70,8 @@ public class UserMapper {
 
         response.setAvatar(user.getAvatar());
         response.setLastLoginAt(user.getLastLoginAt());
+        response.setLastLogoutAt(user.getLastLogoutAt());
+        response.setLastSeenAt(user.getLastSeenAt());
 
         if (userPartCategoryPermissionRepository != null && user.getId() != null) {
             List<Long> categoryIds = userPartCategoryPermissionRepository.findPartCategoryIdsByUserId(user.getId());

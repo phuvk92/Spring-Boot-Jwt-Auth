@@ -58,6 +58,21 @@ public class UserDevice {
     @Column(name = "revoked_by", length = 255)
     private String revokedBy;
 
+    @Column(name = "last_keycloak_session_id", length = 64)
+    private String lastKeycloakSessionId;
+
+    @Column(name = "last_logout_at")
+    private LocalDateTime lastLogoutAt;
+
+    @Column(name = "last_session_status", length = 32)
+    private String lastSessionStatus;
+
+    @Column(name = "client_type", length = 32)
+    private String clientType;
+
+    @Column(name = "client_version", length = 64)
+    private String clientVersion;
+
     public UserDevice() {
     }
 
@@ -70,6 +85,9 @@ public class UserDevice {
         d.platform = platform;
         d.status = DeviceStatus.ACTIVE;
         d.keycloakSessionId = sessionId;
+        d.lastKeycloakSessionId = sessionId;
+        d.lastSessionStatus = "AUTHENTICATED";
+        d.clientType = "CUTTING_APP";
         d.firstSeenAt = now;
         d.lastSeenAt = now;
         d.lastIp = ip;
@@ -104,4 +122,14 @@ public class UserDevice {
     public void setRevokedAt(LocalDateTime revokedAt) { this.revokedAt = revokedAt; }
     public String getRevokedBy() { return revokedBy; }
     public void setRevokedBy(String revokedBy) { this.revokedBy = revokedBy; }
+    public String getLastKeycloakSessionId() { return lastKeycloakSessionId; }
+    public void setLastKeycloakSessionId(String lastKeycloakSessionId) { this.lastKeycloakSessionId = lastKeycloakSessionId; }
+    public LocalDateTime getLastLogoutAt() { return lastLogoutAt; }
+    public void setLastLogoutAt(LocalDateTime lastLogoutAt) { this.lastLogoutAt = lastLogoutAt; }
+    public String getLastSessionStatus() { return lastSessionStatus; }
+    public void setLastSessionStatus(String lastSessionStatus) { this.lastSessionStatus = lastSessionStatus; }
+    public String getClientType() { return clientType; }
+    public void setClientType(String clientType) { this.clientType = clientType; }
+    public String getClientVersion() { return clientVersion; }
+    public void setClientVersion(String clientVersion) { this.clientVersion = clientVersion; }
 }

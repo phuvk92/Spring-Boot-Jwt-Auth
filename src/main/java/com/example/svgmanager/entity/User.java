@@ -77,6 +77,12 @@ public class User {
     @Column(name = "last_login_at")
     private LocalDateTime lastLoginAt;
 
+    @Column(name = "last_logout_at")
+    private LocalDateTime lastLogoutAt;
+
+    @Column(name = "last_seen_at")
+    private LocalDateTime lastSeenAt;
+
     public User() {
     }
 
@@ -376,5 +382,21 @@ public class User {
 
     public void setLastLoginAt(LocalDateTime lastLoginAt) {
         this.lastLoginAt = lastLoginAt;
+    }
+
+    public LocalDateTime getLastLogoutAt() {
+        return lastLogoutAt;
+    }
+
+    public void setLastLogoutAt(LocalDateTime lastLogoutAt) {
+        this.lastLogoutAt = lastLogoutAt;
+    }
+
+    public LocalDateTime getLastSeenAt() {
+        return lastSeenAt;
+    }
+
+    public void setLastSeenAt(LocalDateTime lastSeenAt) {
+        this.lastSeenAt = lastSeenAt;
     }
 }

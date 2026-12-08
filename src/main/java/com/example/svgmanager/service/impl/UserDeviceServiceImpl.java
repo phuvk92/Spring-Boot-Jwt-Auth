@@ -11,16 +11,22 @@ import com.example.svgmanager.exception.UnauthorizedException;
 import com.example.svgmanager.repository.UserDeviceRepository;
 import com.example.svgmanager.repository.UserRepository;
 import com.example.svgmanager.service.AuditLogService;
+import com.example.svgmanager.service.KeycloakSessionService;
+import com.example.svgmanager.service.KeycloakSessionService.SessionSnapshot;
 import com.example.svgmanager.service.KeycloakUserService;
+import com.example.svgmanager.service.LoginSessionTrackingService;
 import com.example.svgmanager.service.UserDeviceService;
+import com.example.svgmanager.service.impl.SessionPresenceEvaluator.DeviceEvaluation;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -43,12 +49,17 @@ public class UserDeviceServiceImpl implements UserDeviceService {
     private final int defaultMaxDevices;
     private final long sessionCacheMillis;
 
+    private LoginSessionTrackingService loginSessionTrackingService;
+    private KeycloakSessionService keycloakSessionService;
+    private SessionPresenceEvaluator sessionPresenceEvaluator;
+
     /** sid → (còn hoạt động?, hết hạn lúc). Một instance backend nên cache cục bộ là đủ; gỡ máy thì xoá ngay. */
     private final Map<String, CachedSession> sessionCache = new ConcurrentHashMap<>();
 
     private record CachedSession(boolean active, long expiresAtMillis) {
     }
 
+    @Autowired
     public UserDeviceServiceImpl(
             UserDeviceRepository userDeviceRepository,
             UserRepository userRepository,
@@ -67,6 +78,21 @@ public class UserDeviceServiceImpl implements UserDeviceService {
         this.sessionCacheMillis = Math.max(0, sessionCacheSeconds) * 1000;
     }
 
+    @Autowired(required = false)
+    public void setLoginSessionTrackingService(LoginSessionTrackingService loginSessionTrackingService) {
+        this.loginSessionTrackingService = loginSessionTrackingService;
+    }
+
+    @Autowired(required = false)
+    public void setKeycloakSessionService(KeycloakSessionService keycloakSessionService) {
+        this.keycloakSessionService = keycloakSessionService;
+    }
+
+    @Autowired(required = false)
+    public void setSessionPresenceEvaluator(SessionPresenceEvaluator sessionPresenceEvaluator) {
+        this.sessionPresenceEvaluator = sessionPresenceEvaluator;
+    }
+
     @Override
     public boolean isEnforced() {
         return enforced;
@@ -79,10 +105,10 @@ public class UserDeviceServiceImpl implements UserDeviceService {
     }
 
     @Override
-    @Transactional
+    @Transactional(noRollbackFor = ForbiddenException.class)
     public void bindOnLogin(User user, DeviceContext device, String sessionId) {
         String deviceId = device.deviceId();
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
 
         // Khoá hàng user: hai máy đăng nhập cùng lúc phải xếp hàng qua bước đếm dưới đây
         User locked = userRepository.findByIdForUpdate(user.getId())
@@ -100,6 +126,7 @@ public class UserDeviceServiceImpl implements UserDeviceService {
                 evict(oldSession);
                 keycloakUserService.deleteSession(oldSession);
             }
+            evictKeycloakSnapshot();
             log.info("[DEVICE_LOGIN] user='{}' device='{}' (đã đăng ký)", locked.getUsername(), shortId(deviceId));
             return;
         }
@@ -109,8 +136,21 @@ public class UserDeviceServiceImpl implements UserDeviceService {
         if (active >= max) {
             log.warn("[DEVICE_LIMIT_REJECTED] user='{}' device='{}' active={} max={}",
                     locked.getUsername(), shortId(deviceId), active, max);
-            audit(locked.getUsername(), locked, "DEVICE_LIMIT_REJECTED", locked.getId(),
-                    "Từ chối máy mới " + describe(device) + " — đã có " + active + "/" + max + " máy");
+            String limitDetails = "Từ chối máy mới " + describe(device) + " — đã có " + active + "/" + max + " máy";
+            audit(locked.getUsername(), locked, "DEVICE_LIMIT_REJECTED", locked.getId(), limitDetails);
+            if (loginSessionTrackingService != null) {
+                loginSessionTrackingService.recordLoginFailure(
+                        locked,
+                        locked.getUsername(),
+                        "CUTTING_APP",
+                        trimToNull(device.clientVersion()),
+                        deviceId,
+                        trimToNull(device.ipAddress()),
+                        "DEVICE_LIMIT_REJECTED",
+                        ErrorCodes.SESSION_LIMIT,
+                        limitDetails
+                );
+            }
             throw new ForbiddenException(SESSION_LIMIT_MESSAGE, ErrorCodes.SESSION_LIMIT);
         }
 
@@ -123,14 +163,21 @@ public class UserDeviceServiceImpl implements UserDeviceService {
             applyLogin(existing, device, sessionId, now);
             registered = userDeviceRepository.save(existing);
         } else {
-            registered = userDeviceRepository.save(UserDevice.register(
+            UserDevice fresh = UserDevice.register(
                     locked, deviceId, trimToNull(device.deviceName()), trimToNull(device.platform()),
-                    trimToNull(device.ipAddress()), sessionId, now));
+                    trimToNull(device.ipAddress()), sessionId, now);
+            fresh.setClientVersion(trimToNull(device.clientVersion()));
+            registered = userDeviceRepository.save(fresh);
         }
         evict(sessionId);
+        evictKeycloakSnapshot();
 
-        audit(locked.getUsername(), locked, "DEVICE_REGISTERED", registered.getId(),
-                "Đăng ký máy " + describe(device) + " (" + (active + 1) + "/" + max + ")");
+        String regDetails = "Đăng ký máy " + describe(device) + " (" + (active + 1) + "/" + max + ")";
+        audit(locked.getUsername(), locked, "DEVICE_REGISTERED", registered.getId(), regDetails);
+        if (loginSessionTrackingService != null) {
+            loginSessionTrackingService.recordDeviceEvent(
+                    locked, registered, "DEVICE_REGISTERED", "SUCCESS", null, trimToNull(device.ipAddress()), regDetails);
+        }
         log.info("[DEVICE_REGISTERED] user='{}' device='{}' ({}/{})",
                 locked.getUsername(), shortId(deviceId), active + 1, max);
     }
@@ -148,7 +195,7 @@ public class UserDeviceServiceImpl implements UserDeviceService {
             throw new UnauthorizedException(SESSION_REVOKED_MESSAGE, ErrorCodes.SESSION_REVOKED);
         }
 
-        d.setLastSeenAt(LocalDateTime.now());
+        d.setLastSeenAt(LocalDateTime.now(ZoneOffset.UTC));
         userDeviceRepository.save(d);
     }
 
@@ -178,23 +225,32 @@ public class UserDeviceServiceImpl implements UserDeviceService {
         if (!StringUtils.hasText(sessionId)) {
             return;
         }
+        LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC);
         userDeviceRepository.findByKeycloakSessionId(sessionId).ifPresent(d -> {
+            d.setLastKeycloakSessionId(sessionId);
+            d.setLastLogoutAt(nowUtc);
+            d.setLastSessionStatus("LOGGED_OUT");
             d.setKeycloakSessionId(null);
             userDeviceRepository.save(d);
         });
         evict(sessionId);
+        evictKeycloakSnapshot();
     }
 
     @Override
     @Transactional
     public int revokeOtherSessions(User user, String keepSessionId) {
         int revoked = 0;
+        LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC);
         for (UserDevice d : userDeviceRepository.findByUserIdOrderByStatusAscLastSeenAtDesc(user.getId())) {
             String sid = d.getKeycloakSessionId();
             if (sid == null || sid.equals(keepSessionId)) {
                 continue;
             }
             // Bỏ liên kết để verifyOnRefresh chặn ngay kể cả khi Keycloak chưa kịp xoá session
+            d.setLastKeycloakSessionId(sid);
+            d.setLastLogoutAt(nowUtc);
+            d.setLastSessionStatus("REVOKED");
             d.setKeycloakSessionId(null);
             userDeviceRepository.save(d);
             evict(sid);
@@ -202,6 +258,7 @@ public class UserDeviceServiceImpl implements UserDeviceService {
             revoked++;
         }
         if (revoked > 0) {
+            evictKeycloakSnapshot();
             log.info("[DEVICE_SESSIONS_REVOKED] user='{}' sessions={}", user.getUsername(), revoked);
         }
         return revoked;
@@ -210,7 +267,15 @@ public class UserDeviceServiceImpl implements UserDeviceService {
     @Override
     @Transactional(readOnly = true)
     public List<UserDeviceResponse> listDevices(User user, String currentSessionId) {
-        return userDeviceRepository.findByUserIdOrderByStatusAscLastSeenAtDesc(user.getId()).stream()
+        List<UserDevice> devices = userDeviceRepository.findByUserIdOrderByStatusAscLastSeenAtDesc(user.getId());
+        if (keycloakSessionService != null && sessionPresenceEvaluator != null && !devices.isEmpty()) {
+            SessionSnapshot snapshot = keycloakSessionService.getSnapshot();
+            return devices.stream().map(d -> {
+                DeviceEvaluation eval = sessionPresenceEvaluator.evaluateDevice(d, snapshot);
+                return UserDeviceResponse.of(d, currentSessionId, eval.sessionStatus(), eval.presenceStatus());
+            }).toList();
+        }
+        return devices.stream()
                 .map(d -> UserDeviceResponse.of(d, currentSessionId))
                 .toList();
     }
@@ -222,29 +287,45 @@ public class UserDeviceServiceImpl implements UserDeviceService {
                 .orElseThrow(() -> new ResourceNotFoundException("Device not found with id: " + deviceRegistrationId));
 
         if (!d.isActive()) {
-            return UserDeviceResponse.of(d, null);
+            return UserDeviceResponse.of(d, null, "REVOKED", "OFFLINE");
         }
 
+        LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC);
         String session = d.getKeycloakSessionId();
+        if (StringUtils.hasText(session)) {
+            d.setLastKeycloakSessionId(session);
+        }
         d.setStatus(DeviceStatus.REVOKED);
-        d.setRevokedAt(LocalDateTime.now());
+        d.setRevokedAt(nowUtc);
         d.setRevokedBy(actor);
+        d.setLastLogoutAt(nowUtc);
+        d.setLastSessionStatus("REVOKED");
         d.setKeycloakSessionId(null);
         UserDevice saved = userDeviceRepository.save(d);
 
         evict(session);
         keycloakUserService.deleteSession(session);
+        evictKeycloakSnapshot();
 
-        auditLogService.log(actor, actorRole, "DEVICE_REVOKED", "User", user.getId(),
-                "Gỡ máy '" + describeSaved(saved) + "' khỏi tài khoản " + user.getUsername());
+        String details = "Gỡ máy '" + describeSaved(saved) + "' khỏi tài khoản " + user.getUsername();
+        auditLogService.log(actor, actorRole, "DEVICE_REVOKED", "User", user.getId(), details);
+        if (loginSessionTrackingService != null) {
+            loginSessionTrackingService.recordDeviceEvent(user, saved, "DEVICE_REVOKED", "SUCCESS", ErrorCodes.SESSION_REVOKED, null, details);
+        }
         log.info("[DEVICE_REVOKED] user='{}' device='{}' by='{}'", user.getUsername(), shortId(saved.getDeviceId()), actor);
 
-        return UserDeviceResponse.of(saved, null);
+        return UserDeviceResponse.of(saved, null, "REVOKED", "OFFLINE");
     }
 
     private void applyLogin(UserDevice d, DeviceContext device, String sessionId, LocalDateTime now) {
         d.setKeycloakSessionId(sessionId);
+        d.setLastKeycloakSessionId(sessionId);
+        d.setLastSessionStatus("AUTHENTICATED");
+        d.setClientType("CUTTING_APP");
         d.setLastSeenAt(now);
+        if (StringUtils.hasText(device.clientVersion())) {
+            d.setClientVersion(device.clientVersion().trim());
+        }
         if (StringUtils.hasText(device.ipAddress())) {
             d.setLastIp(device.ipAddress().trim());
         }
@@ -259,6 +340,12 @@ public class UserDeviceServiceImpl implements UserDeviceService {
     private void evict(String sessionId) {
         if (sessionId != null) {
             sessionCache.remove(sessionId);
+        }
+    }
+
+    private void evictKeycloakSnapshot() {
+        if (keycloakSessionService != null) {
+            keycloakSessionService.evictCache();
         }
     }
 

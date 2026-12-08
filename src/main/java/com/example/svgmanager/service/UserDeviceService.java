@@ -11,7 +11,10 @@ import java.util.List;
 public interface UserDeviceService {
 
     /** Thông tin máy app cắt gửi kèm đăng nhập. */
-    record DeviceContext(String deviceId, String deviceName, String platform, String ipAddress) {
+    record DeviceContext(String deviceId, String deviceName, String platform, String ipAddress, String clientVersion) {
+        public DeviceContext(String deviceId, String deviceName, String platform, String ipAddress) {
+            this(deviceId, deviceName, platform, ipAddress, null);
+        }
     }
 
     /** Tắt được bằng {@code app.device.enforce=false} (test, hoặc khẩn cấp). */

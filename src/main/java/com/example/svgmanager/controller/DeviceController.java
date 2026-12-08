@@ -34,24 +34,26 @@ public class DeviceController {
     @PreAuthorize("hasAnyRole('ADMIN', 'AGENT')")
     @Operation(summary = "Danh sách thiết bị toàn hệ thống (lọc, phân trang) — F-57",
             description = "ADMIN thấy tất cả; AGENT chỉ thấy thiết bị của user thuộc đại lý mình. "
-                    + "Mặc định sắp lastSeenAt giảm dần. Lọc tuỳ chọn theo từ khóa q, đại lý dealerId, trạng thái status (ACTIVE|REVOKED|ALL).")
+                    + "Mặc định sắp lastSeenAt giảm dần. Lọc tuỳ chọn theo q, dealerId, status (ACTIVE|REVOKED|ALL), presenceStatus, sessionStatus.")
     public ResponseEntity<PageResponse<SystemDeviceResponse>> getDevices(
             @RequestParam(required = false) String q,
             @RequestParam(required = false) Long dealerId,
             @RequestParam(defaultValue = "ACTIVE") String status,
+            @RequestParam(required = false) String presenceStatus,
+            @RequestParam(required = false) String sessionStatus,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             @RequestParam(defaultValue = "lastSeenAt") String sortBy,
             @RequestParam(defaultValue = "desc") String sortDir
     ) {
-        return ResponseEntity.ok(deviceManagementService.getDevices(q, dealerId, status, page, size, sortBy, sortDir));
+        return ResponseEntity.ok(deviceManagementService.getDevices(
+                q, dealerId, status, presenceStatus, sessionStatus, page, size, sortBy, sortDir));
     }
 
     @GetMapping("/stats")
     @PreAuthorize("hasAnyRole('ADMIN', 'AGENT')")
-    @Operation(summary = "Bốn thẻ thống kê thiết bị đầu trang — F-57",
-            description = "Trả về 4 số liệu: activeNow (đang dùng trong 15p), registered (máy ACTIVE), "
-                    + "usersAtLimit (user đạt tối đa số máy), staleDevices (máy không thấy > 30 ngày).")
+    @Operation(summary = "Thống kê thiết bị & phiên realtime đầu trang — F-57",
+            description = "Trả về các chỉ số backward-compatible (activeNow, registered, usersAtLimit, staleDevices) và realtime (onlineNow, activeSessions, onlineUsers, revokedDevices).")
     public ResponseEntity<DeviceStatsResponse> getStats() {
         return ResponseEntity.ok(deviceManagementService.getStats());
     }

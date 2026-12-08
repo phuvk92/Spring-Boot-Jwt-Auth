@@ -8,11 +8,13 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import jakarta.persistence.LockModeType;
 import org.springframework.stereotype.Repository;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -96,4 +98,18 @@ public interface UserRepository extends JpaRepository<User, Long>, JpaSpecificat
     @Query("SELECT COUNT(DISTINCT u.id) FROM User u WHERE (u.deleted IS NULL OR u.deleted = false) AND u.role = :role " +
             "AND u.agent.id = :agentId")
     long countByRoleAndDeletedFalseAndAgentId(@Param("role") Role role, @Param("agentId") Long agentId);
+
+    // ── Monotonic timestamp updates (UTC) ─────────────────────────────────────
+
+    @Modifying(clearAutomatically = false, flushAutomatically = true)
+    @Query("UPDATE User u SET u.lastLoginAt = :ts WHERE u.id = :userId AND (u.lastLoginAt IS NULL OR u.lastLoginAt < :ts)")
+    int updateLastLoginAtIfNewer(@Param("userId") Long userId, @Param("ts") LocalDateTime ts);
+
+    @Modifying(clearAutomatically = false, flushAutomatically = true)
+    @Query("UPDATE User u SET u.lastLogoutAt = :ts WHERE u.id = :userId AND (u.lastLogoutAt IS NULL OR u.lastLogoutAt < :ts)")
+    int updateLastLogoutAtIfNewer(@Param("userId") Long userId, @Param("ts") LocalDateTime ts);
+
+    @Modifying(clearAutomatically = false, flushAutomatically = true)
+    @Query("UPDATE User u SET u.lastSeenAt = :ts WHERE u.id = :userId AND (u.lastSeenAt IS NULL OR u.lastSeenAt < :ts)")
+    int updateLastSeenAtIfNewer(@Param("userId") Long userId, @Param("ts") LocalDateTime ts);
 }

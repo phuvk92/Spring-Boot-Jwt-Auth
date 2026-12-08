@@ -107,6 +107,7 @@ public class SecurityConfig {
                         // Public Auth endpoints
                         .requestMatchers(
                                 "/api/auth/login",
+                                "/api/auth/logout",
                                 "/api/auth/refresh",
                                 "/api/auth/refresh-token",
                                 "/api/internal/auth/login",
@@ -117,6 +118,9 @@ public class SecurityConfig {
                                 "/api/internal/v2/shares/*/preview",
                                 "/api/internal/v2/shares/*/download"
                         ).permitAll()
+                        // Session monitoring & heartbeat V2 endpoints
+                        .requestMatchers("/api/v2/sessions/heartbeat").authenticated()
+                        .requestMatchers("/api/v2/sessions/**").hasAnyRole("ADMIN", "AGENT")
                         // Internal client endpoints
                         .requestMatchers("/api/internal/**").hasAnyRole("ADMIN", "AGENT", "USER")
                         // Public Swagger / OpenAPI endpoints

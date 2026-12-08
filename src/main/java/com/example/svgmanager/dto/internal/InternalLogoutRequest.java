@@ -14,9 +14,17 @@ public record InternalLogoutRequest(
 
         @Schema(description = "Địa chỉ IP máy client (Địa chỉ IP)", example = "192.168.1.100")
         @JsonAlias({"ip", "ip_address", "diaChiIp", "dia_chi_ip"})
-        String ipAddress
+        String ipAddress,
+
+        @Schema(description = "Phiên bản phần mềm máy cắt (không bắt buộc)", example = "2.4.1")
+        @JsonAlias({"client_version", "appVersion", "app_version"})
+        String clientVersion
 ) {
     public InternalLogoutRequest(String refreshToken) {
-        this(refreshToken, null, null);
+        this(refreshToken, null, null, null);
+    }
+
+    public InternalLogoutRequest(String refreshToken, String device, String ipAddress) {
+        this(refreshToken, device, ipAddress, null);
     }
 }

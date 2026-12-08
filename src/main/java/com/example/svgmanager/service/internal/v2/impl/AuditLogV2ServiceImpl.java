@@ -19,12 +19,18 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.Tuple;
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.CriteriaQuery;
+import jakarta.persistence.criteria.Expression;
+import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
 import java.io.PrintWriter;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 
 @Service
@@ -34,9 +40,11 @@ public class AuditLogV2ServiceImpl implements AuditLogV2Service {
     private static final DateTimeFormatter ISO_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final AuditLogV2Repository repository;
+    private final EntityManager entityManager;
 
-    public AuditLogV2ServiceImpl(AuditLogV2Repository repository) {
+    public AuditLogV2ServiceImpl(AuditLogV2Repository repository, EntityManager entityManager) {
         this.repository = repository;
+        this.entityManager = entityManager;
     }
 
     @Override
@@ -125,64 +133,126 @@ public class AuditLogV2ServiceImpl implements AuditLogV2Service {
     @Override
     @Transactional(readOnly = true)
     public AuditLogV2StatsResponse getStats(LocalDateTime from, LocalDateTime to, String clientId, Long dealerId) {
-        long total = repository.countFiltered(from, to, clientId, dealerId);
+        Specification<AuditLogV2> baseSpec = AuditLogV2Specification.filter(
+                null, clientId, null, null, null, null,
+                dealerId, null, null, null, null, null,
+                from, to
+        );
 
-        List<Map<String, Object>> resultCounts = repository.countByResultGroup(from, to, clientId, dealerId);
+        long total = repository.count(baseSpec);
+
+        CriteriaBuilder cb = entityManager.getCriteriaBuilder();
+
+        // Result breakdown (SUCCESS / FAIL)
+        CriteriaQuery<Tuple> resultQuery = cb.createTupleQuery();
+        Root<AuditLogV2> resultRoot = resultQuery.from(AuditLogV2.class);
+        Predicate resultPred = baseSpec.toPredicate(resultRoot, resultQuery, cb);
+        if (resultPred != null) {
+            resultQuery.where(resultPred);
+        }
+        resultQuery.multiselect(
+                resultRoot.get("result").alias("result"),
+                cb.count(resultRoot.get("id")).alias("cnt")
+        );
+        resultQuery.groupBy(resultRoot.get("result"));
+
         long success = 0;
         long fail = 0;
-        for (Map<String, Object> map : resultCounts) {
-            String res = (String) map.get("result");
-            Number cnt = (Number) map.get("cnt");
+        for (Tuple row : entityManager.createQuery(resultQuery).getResultList()) {
+            String res = row.get("result", String.class);
+            Long cnt = row.get("cnt", Long.class);
             if ("SUCCESS".equalsIgnoreCase(res)) {
-                success = cnt != null ? cnt.longValue() : 0;
+                success = cnt != null ? cnt : 0L;
             } else if ("FAIL".equalsIgnoreCase(res)) {
-                fail = cnt != null ? cnt.longValue() : 0;
+                fail = cnt != null ? cnt : 0L;
             }
         }
 
         double successRate = total > 0 ? Math.round((success * 1000.0) / total) / 10.0 : 100.0;
 
         // Top Endpoints
-        List<Map<String, Object>> topEpRows = repository.findTopEndpoints(from, to, clientId, dealerId, PageRequest.of(0, 5));
+        CriteriaQuery<Tuple> epQuery = cb.createTupleQuery();
+        Root<AuditLogV2> epRoot = epQuery.from(AuditLogV2.class);
+        Predicate epPred = baseSpec.toPredicate(epRoot, epQuery, cb);
+        if (epPred != null) {
+            epQuery.where(epPred);
+        }
+        Expression<Long> epCount = cb.count(epRoot.get("id"));
+        Expression<Double> epAvg = cb.avg(epRoot.get("executionTimeMs"));
+        epQuery.multiselect(
+                epRoot.get("endpoint").alias("endpoint"),
+                epRoot.get("httpMethod").alias("httpMethod"),
+                epCount.alias("cnt"),
+                epAvg.alias("avgMs")
+        );
+        epQuery.groupBy(epRoot.get("endpoint"), epRoot.get("httpMethod"));
+        epQuery.orderBy(cb.desc(epCount));
+
         List<AuditLogV2StatsResponse.EndpointStat> topEndpoints = new ArrayList<>();
-        for (Map<String, Object> row : topEpRows) {
-            String ep = (String) row.get("endpoint");
-            String method = (String) row.get("httpMethod");
-            Number cnt = (Number) row.get("cnt");
-            Number avgMs = (Number) row.get("avgMs");
+        for (Tuple row : entityManager.createQuery(epQuery).setMaxResults(5).getResultList()) {
+            String ep = row.get("endpoint", String.class);
+            String method = row.get("httpMethod", String.class);
+            Long cnt = row.get("cnt", Long.class);
+            Double avgMs = row.get("avgMs", Double.class);
             topEndpoints.add(new AuditLogV2StatsResponse.EndpointStat(
                     ep,
                     method,
-                    cnt != null ? cnt.longValue() : 0,
-                    avgMs != null ? Math.round(avgMs.doubleValue() * 10.0) / 10.0 : 0.0
+                    cnt != null ? cnt : 0L,
+                    avgMs != null ? Math.round(avgMs * 10.0) / 10.0 : 0.0
             ));
         }
 
         // Top Clients
-        List<Map<String, Object>> topClientsRows = repository.findTopClients(from, to, clientId, dealerId, PageRequest.of(0, 5));
+        CriteriaQuery<Tuple> clientQuery = cb.createTupleQuery();
+        Root<AuditLogV2> clientRoot = clientQuery.from(AuditLogV2.class);
+        Predicate clientBasePred = baseSpec.toPredicate(clientRoot, clientQuery, cb);
+        Predicate clientNotNull = cb.isNotNull(clientRoot.get("clientId"));
+        clientQuery.where(clientBasePred != null ? cb.and(clientBasePred, clientNotNull) : clientNotNull);
+        Expression<Long> clientCount = cb.count(clientRoot.get("id"));
+        clientQuery.multiselect(
+                clientRoot.get("clientId").alias("clientId"),
+                clientRoot.get("clientName").alias("clientName"),
+                clientCount.alias("cnt")
+        );
+        clientQuery.groupBy(clientRoot.get("clientId"), clientRoot.get("clientName"));
+        clientQuery.orderBy(cb.desc(clientCount));
+
         List<AuditLogV2StatsResponse.ClientStat> topClients = new ArrayList<>();
-        for (Map<String, Object> row : topClientsRows) {
-            String cId = (String) row.get("clientId");
-            String cName = (String) row.get("clientName");
-            Number cnt = (Number) row.get("cnt");
+        for (Tuple row : entityManager.createQuery(clientQuery).setMaxResults(5).getResultList()) {
+            String cId = row.get("clientId", String.class);
+            String cName = row.get("clientName", String.class);
+            Long cnt = row.get("cnt", Long.class);
             topClients.add(new AuditLogV2StatsResponse.ClientStat(
                     cId,
                     cName,
-                    cnt != null ? cnt.longValue() : 0
+                    cnt != null ? cnt : 0L
             ));
         }
 
         // Top Users
-        List<Map<String, Object>> topUsersRows = repository.findTopUsers(from, to, clientId, dealerId, PageRequest.of(0, 5));
+        CriteriaQuery<Tuple> userQuery = cb.createTupleQuery();
+        Root<AuditLogV2> userRoot = userQuery.from(AuditLogV2.class);
+        Predicate userBasePred = baseSpec.toPredicate(userRoot, userQuery, cb);
+        Predicate userNotNull = cb.isNotNull(userRoot.get("username"));
+        userQuery.where(userBasePred != null ? cb.and(userBasePred, userNotNull) : userNotNull);
+        Expression<Long> userCount = cb.count(userRoot.get("id"));
+        userQuery.multiselect(
+                userRoot.get("username").alias("username"),
+                userRoot.get("role").alias("role"),
+                userCount.alias("cnt")
+        );
+        userQuery.groupBy(userRoot.get("username"), userRoot.get("role"));
+        userQuery.orderBy(cb.desc(userCount));
+
         List<AuditLogV2StatsResponse.UserStat> topUsers = new ArrayList<>();
-        for (Map<String, Object> row : topUsersRows) {
-            String uName = (String) row.get("username");
-            String uRole = (String) row.get("role");
-            Number cnt = (Number) row.get("cnt");
+        for (Tuple row : entityManager.createQuery(userQuery).setMaxResults(5).getResultList()) {
+            String uName = row.get("username", String.class);
+            String uRole = row.get("role", String.class);
+            Long cnt = row.get("cnt", Long.class);
             topUsers.add(new AuditLogV2StatsResponse.UserStat(
                     uName,
                     uRole,
-                    cnt != null ? cnt.longValue() : 0
+                    cnt != null ? cnt : 0L
             ));
         }
 

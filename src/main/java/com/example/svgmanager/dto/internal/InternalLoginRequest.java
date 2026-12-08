@@ -31,7 +31,11 @@ public record InternalLoginRequest(
 
         @Schema(description = "Ghi nhớ đăng nhập trên máy này — true → server xin offline token của Keycloak (F-01). Mặc định false = hành vi cũ", example = "true")
         @JsonAlias({"remember_me", "ghiNho", "ghi_nho"})
-        Boolean rememberMe
+        Boolean rememberMe,
+
+        @Schema(description = "Phiên bản phần mềm máy cắt (không bắt buộc)", example = "2.4.1")
+        @JsonAlias({"client_version", "appVersion", "app_version"})
+        String clientVersion
 ) {
     public InternalLoginRequest {
         // Thiếu trường (client cũ chưa gửi) = không ghi nhớ — giữ nguyên hành vi cũ
@@ -41,15 +45,20 @@ public record InternalLoginRequest(
     }
 
     public InternalLoginRequest(String username, String password) {
-        this(username, password, null, null, null, null, null);
+        this(username, password, null, null, null, null, null, null);
     }
 
     public InternalLoginRequest(String username, String password, String device, String ipAddress) {
-        this(username, password, device, ipAddress, null, null, null);
+        this(username, password, device, ipAddress, null, null, null, null);
     }
 
     public InternalLoginRequest(String username, String password, String device, String ipAddress,
                                 String deviceLabel, String platform) {
-        this(username, password, device, ipAddress, deviceLabel, platform, null);
+        this(username, password, device, ipAddress, deviceLabel, platform, null, null);
+    }
+
+    public InternalLoginRequest(String username, String password, String device, String ipAddress,
+                                String deviceLabel, String platform, Boolean rememberMe) {
+        this(username, password, device, ipAddress, deviceLabel, platform, rememberMe, null);
     }
 }

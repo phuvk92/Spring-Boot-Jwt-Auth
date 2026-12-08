@@ -1,13 +1,14 @@
 package com.example.svgmanager.dto.response;
 
-import com.fasterxml.jackson.annotation.JsonFormat;
-import java.time.LocalDate;
-import java.util.List;
-
 import com.example.svgmanager.entity.Role;
+import com.example.svgmanager.util.UtcLocalDateTimeSerializer;
+import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import io.swagger.v3.oas.annotations.media.Schema;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Schema(description = "User details response")
 public class UserResponse {
@@ -60,8 +61,44 @@ public class UserResponse {
     @Schema(description = "User avatar URL or base64 data")
     private String avatar;
 
-    @Schema(description = "Last login timestamp", example = "2026-03-30T10:00:00")
+    @Schema(description = "Last login timestamp (UTC)", example = "2026-03-30T10:00:00Z")
+    @JsonSerialize(using = UtcLocalDateTimeSerializer.class)
     private LocalDateTime lastLoginAt;
+
+    @Schema(description = "Last logout timestamp (UTC)", example = "2026-03-30T12:00:00Z")
+    @JsonSerialize(using = UtcLocalDateTimeSerializer.class)
+    private LocalDateTime lastLogoutAt;
+
+    @Schema(description = "Last seen / heartbeat timestamp (UTC)", example = "2026-03-30T10:05:00Z")
+    @JsonSerialize(using = UtcLocalDateTimeSerializer.class)
+    private LocalDateTime lastSeenAt;
+
+    @Schema(description = "Realtime session status: AUTHENTICATED | LOGGED_OUT | EXPIRED | REVOKED | UNKNOWN")
+    private String sessionStatus;
+
+    @Schema(description = "Realtime online presence status: ONLINE | OFFLINE | UNKNOWN")
+    private String presenceStatus;
+
+    @Schema(description = "Number of active Keycloak sessions")
+    private Integer activeSessionCount;
+
+    @Schema(description = "Active Keycloak session started timestamp (UTC)")
+    @JsonSerialize(using = UtcLocalDateTimeSerializer.class)
+    private LocalDateTime sessionStartedAt;
+
+    @Schema(description = "Active Keycloak session last access timestamp (UTC)")
+    @JsonSerialize(using = UtcLocalDateTimeSerializer.class)
+    private LocalDateTime sessionLastAccessAt;
+
+    @Schema(description = "Client types currently holding active sessions (e.g. WEB, CUTTING_APP)")
+    private List<String> clientTypes;
+
+    @Schema(description = "Timestamp when session status was checked against Keycloak (UTC)")
+    @JsonSerialize(using = UtcLocalDateTimeSerializer.class)
+    private LocalDateTime sessionCheckedAt;
+
+    @Schema(description = "Whether Keycloak session verification succeeded")
+    private Boolean sessionVerified;
 
     @Schema(description = "Ngày hết hạn tài khoản (yyyy-MM-dd). null = không hết hạn. Riêng ADMIN không áp dụng điều kiện hết hạn.", example = "2026-12-31")
     @JsonFormat(pattern = "yyyy-MM-dd")
@@ -418,5 +455,85 @@ public class UserResponse {
 
     public void setLastLoginAt(LocalDateTime lastLoginAt) {
         this.lastLoginAt = lastLoginAt;
+    }
+
+    public LocalDateTime getLastLogoutAt() {
+        return lastLogoutAt;
+    }
+
+    public void setLastLogoutAt(LocalDateTime lastLogoutAt) {
+        this.lastLogoutAt = lastLogoutAt;
+    }
+
+    public LocalDateTime getLastSeenAt() {
+        return lastSeenAt;
+    }
+
+    public void setLastSeenAt(LocalDateTime lastSeenAt) {
+        this.lastSeenAt = lastSeenAt;
+    }
+
+    public String getSessionStatus() {
+        return sessionStatus;
+    }
+
+    public void setSessionStatus(String sessionStatus) {
+        this.sessionStatus = sessionStatus;
+    }
+
+    public String getPresenceStatus() {
+        return presenceStatus;
+    }
+
+    public void setPresenceStatus(String presenceStatus) {
+        this.presenceStatus = presenceStatus;
+    }
+
+    public Integer getActiveSessionCount() {
+        return activeSessionCount;
+    }
+
+    public void setActiveSessionCount(Integer activeSessionCount) {
+        this.activeSessionCount = activeSessionCount;
+    }
+
+    public LocalDateTime getSessionStartedAt() {
+        return sessionStartedAt;
+    }
+
+    public void setSessionStartedAt(LocalDateTime sessionStartedAt) {
+        this.sessionStartedAt = sessionStartedAt;
+    }
+
+    public LocalDateTime getSessionLastAccessAt() {
+        return sessionLastAccessAt;
+    }
+
+    public void setSessionLastAccessAt(LocalDateTime sessionLastAccessAt) {
+        this.sessionLastAccessAt = sessionLastAccessAt;
+    }
+
+    public List<String> getClientTypes() {
+        return clientTypes;
+    }
+
+    public void setClientTypes(List<String> clientTypes) {
+        this.clientTypes = clientTypes;
+    }
+
+    public LocalDateTime getSessionCheckedAt() {
+        return sessionCheckedAt;
+    }
+
+    public void setSessionCheckedAt(LocalDateTime sessionCheckedAt) {
+        this.sessionCheckedAt = sessionCheckedAt;
+    }
+
+    public Boolean getSessionVerified() {
+        return sessionVerified;
+    }
+
+    public void setSessionVerified(Boolean sessionVerified) {
+        this.sessionVerified = sessionVerified;
     }
 }
