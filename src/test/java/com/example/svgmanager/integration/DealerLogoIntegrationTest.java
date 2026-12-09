@@ -316,6 +316,15 @@ class DealerLogoIntegrationTest {
                         .with(asRole("kc-logo-admin", "logo_admin", "ROLE_ADMIN")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.hasLogo").value(false));
+
+        // Unlinked AGENT => 403 with DEALER_NOT_LINKED (instead of generic FORBIDDEN)
+        userRepository.save(User.builder()
+                .username("logo_agent_unlinked").email("unlinked@t.vn").keycloakUserId("kc-logo-agent-unlinked")
+                .role(Role.AGENT).dealer(null).enabled(true).build());
+        mockMvc.perform(get("/api/v2/dealers/me/logo")
+                        .with(asRole("kc-logo-agent-unlinked", "logo_agent_unlinked", "ROLE_AGENT")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("DEALER_NOT_LINKED"));
     }
 
     private static JwtRequestPostProcessor asRole(String kcId, String username, String role) {

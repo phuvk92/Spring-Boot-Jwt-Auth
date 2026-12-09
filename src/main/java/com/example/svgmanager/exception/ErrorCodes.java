@@ -124,6 +124,8 @@ public final class ErrorCodes {
     public static final String DEALER_LOGO_TOO_LARGE = "DEALER_LOGO_TOO_LARGE";
     /** File logo rỗng hoặc không hợp lệ. */
     public static final String DEALER_LOGO_INVALID = "DEALER_LOGO_INVALID";
+    /** Tài khoản chưa được liên kết với đại lý hợp lệ. */
+    public static final String DEALER_NOT_LINKED = "DEALER_NOT_LINKED";
 
     private ErrorCodes() {
     }

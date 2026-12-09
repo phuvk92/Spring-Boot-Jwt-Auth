@@ -276,7 +276,7 @@ public class DealerLogoServiceImpl implements DealerLogoService {
             dealer = dealerRepository.findByAgentUserIdAndDeletedFalse(currentUser.getId()).orElse(null);
         }
         if (dealer == null || dealer.isDeleted()) {
-            throw new ForbiddenException("Tài khoản chưa được liên kết với đại lý hợp lệ", ErrorCodes.FORBIDDEN);
+            throw new ForbiddenException("Tài khoản chưa được liên kết với đại lý hợp lệ", ErrorCodes.DEALER_NOT_LINKED);
         }
         if (!forUpdate) {
             return dealer;
