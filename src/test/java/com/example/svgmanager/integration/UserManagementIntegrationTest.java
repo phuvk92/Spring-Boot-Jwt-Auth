@@ -495,4 +495,92 @@ class UserManagementIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.expirationDate").value(pastDate.toString()));
     }
+
+    @Test
+    @DisplayName("Admin tạo người dùng role USER không chọn đại lý -> 400 DEALER_REQUIRED trên field dealerId")
+    void admin_CreateUser_RoleUser_WithoutDealerId_ReturnsBadRequest() throws Exception {
+        com.example.svgmanager.dto.request.CreateUserRequest request = com.example.svgmanager.dto.request.CreateUserRequest.builder()
+                .username("user_missing_dealer")
+                .email("user_missing_dealer@example.com")
+                .password("StrongPass123!@#")
+                .role(Role.USER)
+                .dealerId(null)
+                .enabled(true)
+                .build();
+
+        mockMvc.perform(post("/api/users")
+                        .with(jwtAdmin())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("DEALER_REQUIRED"))
+                .andExpect(jsonPath("$.field").value("dealerId"));
+    }
+
+    @Test
+    @DisplayName("Admin tạo người dùng role USER với dealerId <= 0 -> 400 DEALER_REQUIRED trên field dealerId")
+    void admin_CreateUser_RoleUser_WithZeroDealerId_ReturnsBadRequest() throws Exception {
+        com.example.svgmanager.dto.request.CreateUserRequest request = com.example.svgmanager.dto.request.CreateUserRequest.builder()
+                .username("user_zero_dealer")
+                .email("user_zero_dealer@example.com")
+                .password("StrongPass123!@#")
+                .role(Role.USER)
+                .dealerId(0L)
+                .enabled(true)
+                .build();
+
+        mockMvc.perform(post("/api/users")
+                        .with(jwtAdmin())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("DEALER_REQUIRED"))
+                .andExpect(jsonPath("$.field").value("dealerId"));
+    }
+
+    @Test
+    @DisplayName("Admin tạo người dùng role AGENT không chọn đại lý -> 400 DEALER_REQUIRED trên field dealerId")
+    void admin_CreateUser_RoleAgent_WithoutDealerId_ReturnsBadRequest() throws Exception {
+        com.example.svgmanager.dto.request.CreateUserRequest request = com.example.svgmanager.dto.request.CreateUserRequest.builder()
+                .username("agent_missing_dealer")
+                .email("agent_missing_dealer@example.com")
+                .password("StrongPass123!@#")
+                .role(Role.AGENT)
+                .dealerId(null)
+                .enabled(true)
+                .build();
+
+        mockMvc.perform(post("/api/users")
+                        .with(jwtAdmin())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("DEALER_REQUIRED"))
+                .andExpect(jsonPath("$.field").value("dealerId"));
+    }
+
+    @Test
+    @DisplayName("Admin tạo người dùng role ADMIN không cần đại lý -> 201 Created với dealerId null")
+    void admin_CreateUser_RoleAdmin_WithoutDealerId_Success() throws Exception {
+        org.mockito.Mockito.when(keycloakUserService.createUser(any(), any(), any(), any(), anyBoolean(), any()))
+                .thenReturn("kc-new-admin-uuid");
+
+        com.example.svgmanager.dto.request.CreateUserRequest request = com.example.svgmanager.dto.request.CreateUserRequest.builder()
+                .username("new_admin_no_dealer")
+                .email("new_admin_no_dealer@example.com")
+                .password("StrongPass123!@#")
+                .role(Role.ADMIN)
+                .dealerId(null)
+                .enabled(true)
+                .build();
+
+        mockMvc.perform(post("/api/users")
+                        .with(jwtAdmin())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.username").value("new_admin_no_dealer"))
+                .andExpect(jsonPath("$.role").value("ADMIN"))
+                .andExpect(jsonPath("$.dealerId").doesNotExist());
+    }
 }

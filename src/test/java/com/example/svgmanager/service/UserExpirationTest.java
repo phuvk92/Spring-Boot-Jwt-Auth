@@ -364,12 +364,22 @@ class UserExpirationTest {
                 userDeviceService, auditLogService
         );
 
+        com.example.svgmanager.entity.Dealer testDealer = com.example.svgmanager.entity.Dealer.builder()
+                .id(10L)
+                .code("DL10")
+                .name("Đại lý Test")
+                .status("ACTIVE")
+                .deleted(false)
+                .build();
+        when(dealerRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(testDealer));
+
         LocalDate exp = LocalDate.of(2026, 12, 31);
         CreateUserRequest req = new CreateUserRequest();
         req.setUsername("new_worker");
         req.setEmail("new_worker@test.com");
         req.setPassword("Password123!");
         req.setRole(Role.USER);
+        req.setDealerId(10L);
         req.setExpirationDate(exp);
 
         UserResponse response = userService.createUser(req);

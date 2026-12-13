@@ -297,11 +297,19 @@ class UserStatsIntegrationTest {
     @Test
     @DisplayName("Tình huống 7: Thêm tài khoản mới: số lượng tăng đúng")
     void test7_CreateUserIncreasesStats() throws Exception {
+        Dealer dealerGamma = dealerRepository.save(Dealer.builder()
+                .name("Đại lý Gamma")
+                .code("DL-GAMMA")
+                .status("ACTIVE")
+                .deleted(false)
+                .build());
+
         CreateUserRequest createReq = CreateUserRequest.builder()
                 .username("new_agent_gamma")
                 .email("agent_gamma@example.com")
                 .password("Password123@")
                 .role(Role.AGENT)
+                .dealerId(dealerGamma.getId())
                 .enabled(true)
                 .build();
 

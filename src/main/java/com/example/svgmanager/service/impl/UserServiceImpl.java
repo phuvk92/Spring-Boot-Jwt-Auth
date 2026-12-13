@@ -519,7 +519,9 @@ public class UserServiceImpl implements UserService {
         LocalDate effectiveExpirationDate = request.getExpirationDate();
 
         LocalDate today = currentBusinessDate();
-        if (effectiveExpirationDate != null && effectiveExpirationDate.isBefore(today)) {
+        if (!(isAdmin && request.getRole() == Role.ADMIN)
+                && effectiveExpirationDate != null
+                && effectiveExpirationDate.isBefore(today)) {
             throw new BadRequestException("Không được chọn ngày trong quá khứ", "PAST_DATE_NOT_ALLOWED");
         }
 
@@ -598,86 +600,75 @@ public class UserServiceImpl implements UserService {
             assignedRole = request.getRole() != null ? request.getRole() : Role.USER;
 
             if (assignedRole == Role.AGENT) {
+                if (request.getDealerId() == null || request.getDealerId() <= 0) {
+                    throw new BadRequestException(
+                            "Vui lòng chọn Đại lý & Chi nhánh trực thuộc.",
+                            "DEALER_REQUIRED",
+                            "dealerId"
+                    );
+                }
                 // Rule: Mỗi đại lý chỉ có duy nhất một tài khoản role AGENT
-                if (request.getDealerId() != null && request.getDealerId() > 0) {
-                    targetDealer = dealerRepository.findByIdForUpdate(request.getDealerId())
-                            .orElseThrow(() -> new BadRequestException("Đại lý không tồn tại với ID: " + request.getDealerId()));
-                    if (targetDealer.getAgentUser() != null || userRepository.existsByDealerIdAndRoleAndDeletedFalse(targetDealer.getId(), Role.AGENT)) {
-                        throw new ConflictException("Đại lý '" + targetDealer.getName() + "' đã có tài khoản AGENT liên kết. Mỗi đại lý chỉ có duy nhất một tài khoản role AGENT.");
-                    }
-                } else {
-                    targetDealer = null;
+                targetDealer = dealerRepository.findByIdForUpdate(request.getDealerId())
+                        .orElseThrow(() -> new BadRequestException("Đại lý không tồn tại với ID: " + request.getDealerId(), "DEALER_NOT_FOUND", "dealerId"));
+                if (targetDealer.getAgentUser() != null || userRepository.existsByDealerIdAndRoleAndDeletedFalse(targetDealer.getId(), Role.AGENT)) {
+                    throw new ConflictException("Đại lý '" + targetDealer.getName() + "' đã có tài khoản AGENT liên kết. Mỗi đại lý chỉ có duy nhất một tài khoản role AGENT.", "AGENT_ALREADY_EXISTS", "dealerId");
                 }
                 // Tài khoản AGENT không tính vào gói account và không tiêu thụ Quỹ ngày
                 allocatedDays = 0;
                 effectiveExpirationDate = null;
                 assignedAgent = null;
             } else if (assignedRole == Role.USER) {
-                if (request.getDealerId() != null && request.getDealerId() > 0) {
-                    targetDealer = dealerRepository.findByIdForUpdate(request.getDealerId())
-                            .orElseThrow(() -> new BadRequestException("Đại lý không tồn tại với ID: " + request.getDealerId()));
-                    if (!"ACTIVE".equalsIgnoreCase(targetDealer.getPackageStatus())) {
-                        throw new BadRequestException("Gói đại lý đang ở trạng thái không hoạt động (" + targetDealer.getPackageStatus() + ")");
-                    }
-                    if (targetDealer.isPackageExpired()) {
-                        throw new BadRequestException("Gói đại lý đã hết hạn vào ngày " + targetDealer.getPackageExpiryDate() + ", không thể tạo tài khoản mới");
-                    }
-                    long currentAccounts = dealerRepository.countActiveUserAccountsByDealerId(targetDealer.getId());
-                    if (currentAccounts >= targetDealer.getMaxAccounts()) {
-                        throw new BadRequestException("Đại lý đã đạt giới hạn tối đa " + targetDealer.getMaxAccounts() + " tài khoản Thợ cắt");
-                    }
-                    if (request.getExpirationDate() != null) {
-                        // Single Source of Truth: when Admin specifies direct expirationDate,
-                        // always compute allocatedDays on the server from today to expirationDate.
-                        long diffDays = ChronoUnit.DAYS.between(today, request.getExpirationDate());
-                        if (diffDays <= 0) {
-                            throw new BadRequestException(
-                                    "Ngày hết hạn trực tiếp phải sau ngày bắt đầu hiệu lực ít nhất 1 ngày (số ngày phân bổ phải lớn hơn 0)",
-                                    "ALLOCATED_DAYS_MUST_BE_POSITIVE"
-                            );
-                        }
-                        if (diffDays > Integer.MAX_VALUE) {
-                            throw new BadRequestException("Số ngày phân bổ vượt quá giới hạn cho phép");
-                        }
-                        allocatedDays = (int) diffDays;
-                        effectiveExpirationDate = request.getExpirationDate();
-                    } else {
-                        if (allocatedDays != null && allocatedDays <= 0) {
-                            throw new BadRequestException("Số ngày phân bổ cho Thợ cắt phải lớn hơn 0");
-                        }
-                        if (allocatedDays == null) {
-                            allocatedDays = 360; // Gói mặc định quy ước chuẩn 360 ngày / 1 năm
-                        }
-                        effectiveExpirationDate = today.plusDays(allocatedDays);
-                    }
-                    int remainingDays = targetDealer.getRemainingAllocatedDays();
-                    if (allocatedDays > remainingDays) {
-                        throw new BadRequestException("Quỹ ngày còn lại của đại lý không đủ (còn lại: " + remainingDays + " ngày, yêu cầu: " + allocatedDays + " ngày)");
-                    }
-                    if (targetDealer.getPackageExpiryDate() != null && effectiveExpirationDate.isAfter(targetDealer.getPackageExpiryDate())) {
-                        throw new BadRequestException("Thời hạn tài khoản vượt quá ngày hết hạn của gói đại lý (" + targetDealer.getPackageExpiryDate() + ")");
-                    }
-                    assignedAgent = resolveDealerAgentUser(targetDealer);
-                } else {
-                    targetDealer = null;
-                    if (request.getExpirationDate() != null && request.getAllocatedDays() != null) {
-                        long diffDays = ChronoUnit.DAYS.between(today, request.getExpirationDate());
-                        if (diffDays <= 0) {
-                            throw new BadRequestException(
-                                    "Ngày hết hạn trực tiếp phải sau ngày bắt đầu hiệu lực ít nhất 1 ngày (số ngày phân bổ phải lớn hơn 0)",
-                                    "ALLOCATED_DAYS_MUST_BE_POSITIVE"
-                            );
-                        }
-                        allocatedDays = (int) Math.min(Integer.MAX_VALUE, diffDays);
-                    }
-                    if (request.getAgentId() != null && request.getAgentId() > 0) {
-                        assignedAgent = userRepository.findById(request.getAgentId())
-                                .filter(u -> u.getRole() == Role.AGENT && !u.isDeleted())
-                                .orElse(null);
-                    } else {
-                        assignedAgent = null;
-                    }
+                if (request.getDealerId() == null || request.getDealerId() <= 0) {
+                    throw new BadRequestException(
+                            "Vui lòng chọn Đại lý & Chi nhánh trực thuộc.",
+                            "DEALER_REQUIRED",
+                            "dealerId"
+                    );
                 }
+                targetDealer = dealerRepository.findByIdForUpdate(request.getDealerId())
+                        .orElseThrow(() -> new BadRequestException("Đại lý không tồn tại với ID: " + request.getDealerId(), "DEALER_NOT_FOUND", "dealerId"));
+                if (!"ACTIVE".equalsIgnoreCase(targetDealer.getPackageStatus())) {
+                    throw new BadRequestException("Gói đại lý đang ở trạng thái không hoạt động (" + targetDealer.getPackageStatus() + ")");
+                }
+                if (targetDealer.isPackageExpired()) {
+                    throw new BadRequestException("Gói đại lý đã hết hạn vào ngày " + targetDealer.getPackageExpiryDate() + ", không thể tạo tài khoản mới");
+                }
+                long currentAccounts = dealerRepository.countActiveUserAccountsByDealerId(targetDealer.getId());
+                if (currentAccounts >= targetDealer.getMaxAccounts()) {
+                    throw new BadRequestException("Đại lý đã đạt giới hạn tối đa " + targetDealer.getMaxAccounts() + " tài khoản Thợ cắt");
+                }
+                if (request.getExpirationDate() != null) {
+                    // Single Source of Truth: when Admin specifies direct expirationDate,
+                    // always compute allocatedDays on the server from today to expirationDate.
+                    long diffDays = ChronoUnit.DAYS.between(today, request.getExpirationDate());
+                    if (diffDays <= 0) {
+                        throw new BadRequestException(
+                                "Ngày hết hạn trực tiếp phải sau ngày bắt đầu hiệu lực ít nhất 1 ngày (số ngày phân bổ phải lớn hơn 0)",
+                                "ALLOCATED_DAYS_MUST_BE_POSITIVE"
+                        );
+                    }
+                    if (diffDays > Integer.MAX_VALUE) {
+                        throw new BadRequestException("Số ngày phân bổ vượt quá giới hạn cho phép");
+                    }
+                    allocatedDays = (int) diffDays;
+                    effectiveExpirationDate = request.getExpirationDate();
+                } else {
+                    if (allocatedDays != null && allocatedDays <= 0) {
+                        throw new BadRequestException("Số ngày phân bổ cho Thợ cắt phải lớn hơn 0");
+                    }
+                    if (allocatedDays == null) {
+                        allocatedDays = 360; // Gói mặc định quy ước chuẩn 360 ngày / 1 năm
+                    }
+                    effectiveExpirationDate = today.plusDays(allocatedDays);
+                }
+                int remainingDays = targetDealer.getRemainingAllocatedDays();
+                if (allocatedDays > remainingDays) {
+                    throw new BadRequestException("Quỹ ngày còn lại của đại lý không đủ (còn lại: " + remainingDays + " ngày, yêu cầu: " + allocatedDays + " ngày)");
+                }
+                if (targetDealer.getPackageExpiryDate() != null && effectiveExpirationDate.isAfter(targetDealer.getPackageExpiryDate())) {
+                    throw new BadRequestException("Thời hạn tài khoản vượt quá ngày hết hạn của gói đại lý (" + targetDealer.getPackageExpiryDate() + ")");
+                }
+                assignedAgent = resolveDealerAgentUser(targetDealer);
             } else {
                 // ADMIN role
                 targetDealer = null;
@@ -844,17 +835,20 @@ public class UserServiceImpl implements UserService {
 
         LocalDate oldExpirationDate = user.getExpirationDate();
         LocalDate today = currentBusinessDate();
-        if (request.getExpirationDate() != null
+        Role oldRole = user.getRole();
+        Role newRole = (isAdmin && request.getRole() != null) ? request.getRole() : oldRole;
+        if (newRole != Role.ADMIN
+                && request.getExpirationDate() != null
                 && !Objects.equals(request.getExpirationDate(), oldExpirationDate)
                 && request.getExpirationDate().isBefore(today)) {
             throw new BadRequestException("Không được chọn ngày trong quá khứ", "PAST_DATE_NOT_ALLOWED");
         }
-        Role oldRole = user.getRole();
-        Role newRole = (isAdmin && request.getRole() != null) ? request.getRole() : oldRole;
         Dealer oldDealer = user.getDealer();
         Dealer targetDealer = oldDealer;
 
-        if (isAdmin) {
+        if (newRole == Role.ADMIN) {
+            targetDealer = null;
+        } else if (isAdmin) {
             if (request.getDealerId() != null) {
                 if (request.getDealerId() > 0) {
                     targetDealer = dealerRepository.findByIdForUpdate(request.getDealerId())

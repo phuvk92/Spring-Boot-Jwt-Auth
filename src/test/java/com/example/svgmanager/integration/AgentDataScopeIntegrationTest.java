@@ -121,6 +121,7 @@ class AgentDataScopeIntegrationTest {
         // Clean all existing data to prevent isolation failures
         svgFileRepository.deleteAll();
         userRepository.deleteAll();
+        dealerRepository.deleteAll();
         entityManager.flush();
         entityManager.clear();
 
@@ -392,6 +393,14 @@ class AgentDataScopeIntegrationTest {
     @Test
     @DisplayName("Case 29: ADMIN creates user with business profile (fullName, phone) and assigns Agent -> 201 Created")
     void admin_CreateUser_WithBusinessProfile_AndAgent() throws Exception {
+        Dealer dealerForNewUser = dealerRepository.save(Dealer.builder()
+                .name("Đại lý Scope Alpha")
+                .code("DL-SCOPE-A")
+                .status("ACTIVE")
+                .agentUser(agentA)
+                .deleted(false)
+                .build());
+
         CreateUserRequest req = CreateUserRequest.builder()
                 .username("new_biz_user")
                 .email("new_biz_user@example.com")
@@ -399,6 +408,7 @@ class AgentDataScopeIntegrationTest {
                 .phone("+84912345678")
                 .password("Password123!")
                 .role(Role.USER)
+                .dealerId(dealerForNewUser.getId())
                 .agentId(agentA.getId())
                 .enabled(true)
                 .build();

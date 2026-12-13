@@ -62,6 +62,7 @@ class UsernameValidationIntegrationTest {
     private KeycloakUserService keycloakUserService;
 
     private User adminUser;
+    private com.example.svgmanager.entity.Dealer defaultDealer;
 
     private SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor jwtAdmin() {
         return jwt().jwt(builder -> builder
@@ -76,6 +77,13 @@ class UsernameValidationIntegrationTest {
     void setUp() {
         userRepository.deleteAll();
         dealerRepository.deleteAll();
+
+        defaultDealer = dealerRepository.save(com.example.svgmanager.entity.Dealer.builder()
+                .name("Đại lý Mặc Định")
+                .code("DL-USERNAME-TEST")
+                .status("ACTIVE")
+                .deleted(false)
+                .build());
 
         adminUser = userRepository.save(User.builder()
                 .username("admin_user")
@@ -99,6 +107,7 @@ class UsernameValidationIntegrationTest {
                 .email(validUsername.toLowerCase() + "@example.com")
                 .password("StrongPass123!")
                 .role(Role.USER)
+                .dealerId(defaultDealer.getId())
                 .build();
 
         mockMvc.perform(post("/api/users")
@@ -155,6 +164,7 @@ class UsernameValidationIntegrationTest {
                 .email("another@example.com")
                 .password("StrongPass123!")
                 .role(Role.USER)
+                .dealerId(defaultDealer.getId())
                 .build();
 
         mockMvc.perform(post("/api/users")
