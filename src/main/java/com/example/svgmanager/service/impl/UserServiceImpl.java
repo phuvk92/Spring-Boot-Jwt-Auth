@@ -57,10 +57,12 @@ import com.example.svgmanager.service.KeycloakSessionService.SessionSnapshot;
 import com.example.svgmanager.service.impl.SessionPresenceEvaluator.UserEvaluation;
 import org.springframework.data.domain.PageImpl;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -73,6 +75,15 @@ public class UserServiceImpl implements UserService {
 
     public static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final Logger log = LoggerFactory.getLogger(UserServiceImpl.class);
+    private Clock businessClock = Clock.system(BUSINESS_ZONE);
+
+    void setBusinessClock(Clock businessClock) {
+        this.businessClock = businessClock != null ? businessClock : Clock.system(BUSINESS_ZONE);
+    }
+
+    private LocalDate currentBusinessDate() {
+        return LocalDate.now(businessClock);
+    }
 
     private final UserRepository userRepository;
     private final DealerRepository dealerRepository;
@@ -185,6 +196,13 @@ public class UserServiceImpl implements UserService {
         boolean isAdmin = currentUserService.isAdmin();
         boolean isAgent = currentUserService.isAgent();
 
+        if (!isAdmin && isAgent && dealerId != null) {
+            Long agentDealerId = resolveAgentDealerId(currentUser);
+            if (!Objects.equals(dealerId, agentDealerId)) {
+                throw new ForbiddenException("Đại lý không được phép xem thống kê người dùng của đại lý khác", ErrorCodes.FORBIDDEN);
+            }
+        }
+
         boolean hasFilters = org.springframework.util.StringUtils.hasText(username)
                 || org.springframework.util.StringUtils.hasText(email)
                 || enabled != null
@@ -202,7 +220,7 @@ public class UserServiceImpl implements UserService {
                 userCount = (role == null || role == Role.USER) ? userRepository.countByRoleAndDeletedFalse(Role.USER) : 0;
                 return new UserStatsResponse(adminCount, agentCount, userCount);
             } else if (isAgent) {
-                Long agentDealerId = currentUser.getDealer() != null ? currentUser.getDealer().getId() : null;
+                Long agentDealerId = resolveAgentDealerId(currentUser);
                 if (agentDealerId != null) {
                     adminCount = 0;
                     agentCount = (role == null || role == Role.AGENT)
@@ -263,25 +281,34 @@ public class UserServiceImpl implements UserService {
             // Filter out soft-deleted users
             predicates.add(cb.or(cb.isNull(root.get("deleted")), cb.isFalse(root.get("deleted"))));
 
-            // Data scope isolation: AGENT sees users where agent_id = currentAgentId OR dealer_id = currentDealerId
-            if (!isAdmin && isAgent) {
-                Long agentDealerId = currentUser.getDealer() != null ? currentUser.getDealer().getId() : null;
-                if (agentDealerId != null) {
-                    predicates.add(cb.or(
-                            cb.equal(root.get("agent").get("id"), currentUser.getId()),
-                            cb.equal(root.get("dealer").get("id"), agentDealerId)
-                    ));
-                } else {
-                    predicates.add(cb.equal(root.get("agent").get("id"), currentUser.getId()));
-                }
-            }
-
             Join<User, Dealer> dealerJoin = null;
             Join<User, User> agentJoin = null;
 
-            if (dealerId != null) {
+            // Data scope isolation: AGENT only sees users strictly within own dealer (or own unlinked users if agent has no dealer)
+            if (!isAdmin && isAgent) {
                 dealerJoin = root.join("dealer", JoinType.LEFT);
                 agentJoin = root.join("agent", JoinType.LEFT);
+                Long agentDealerId = resolveAgentDealerId(currentUser);
+                if (agentDealerId != null) {
+                    predicates.add(cb.or(
+                            cb.equal(dealerJoin.get("id"), agentDealerId),
+                            cb.and(cb.isNull(dealerJoin.get("id")), cb.equal(agentJoin.get("id"), currentUser.getId()))
+                    ));
+                } else {
+                    predicates.add(cb.and(
+                            cb.isNull(dealerJoin.get("id")),
+                            cb.equal(agentJoin.get("id"), currentUser.getId())
+                    ));
+                }
+            }
+
+            if (dealerId != null) {
+                if (dealerJoin == null) {
+                    dealerJoin = root.join("dealer", JoinType.LEFT);
+                }
+                if (agentJoin == null) {
+                    agentJoin = root.join("agent", JoinType.LEFT);
+                }
                 Join<User, Dealer> agentDealerJoin = agentJoin.join("dealer", JoinType.LEFT);
                 predicates.add(cb.or(
                         cb.equal(dealerJoin.get("id"), dealerId),
@@ -321,7 +348,7 @@ public class UserServiceImpl implements UserService {
                 predicates.add(cb.equal(root.get("enabled"), enabled));
             }
             if (org.springframework.util.StringUtils.hasText(expirationStatus)) {
-                LocalDate today = LocalDate.now();
+                LocalDate today = currentBusinessDate();
                 switch (expirationStatus.toUpperCase()) {
                     case "EXPIRED" -> predicates.add(cb.and(
                             cb.notEqual(root.get("role"), Role.ADMIN),
@@ -360,6 +387,13 @@ public class UserServiceImpl implements UserService {
         User currentUser = currentUserService.getCurrentUser();
         boolean isAdmin = currentUserService.isAdmin();
         boolean isAgent = currentUserService.isAgent();
+
+        if (!isAdmin && isAgent && dealerId != null) {
+            Long agentDealerId = resolveAgentDealerId(currentUser);
+            if (!Objects.equals(dealerId, agentDealerId)) {
+                throw new ForbiddenException("Đại lý không được phép xem danh sách người dùng của đại lý khác", ErrorCodes.FORBIDDEN);
+            }
+        }
 
         Sort.Direction direction = "ASC".equalsIgnoreCase(sortDirection) ? Sort.Direction.ASC : Sort.Direction.DESC;
         String validSortBy = org.springframework.util.StringUtils.hasText(sortBy) ? sortBy : "createdAt";
@@ -484,7 +518,7 @@ public class UserServiceImpl implements UserService {
         Integer allocatedDays = request.getAllocatedDays();
         LocalDate effectiveExpirationDate = request.getExpirationDate();
 
-        LocalDate today = LocalDate.now(BUSINESS_ZONE);
+        LocalDate today = currentBusinessDate();
         if (effectiveExpirationDate != null && effectiveExpirationDate.isBefore(today)) {
             throw new BadRequestException("Không được chọn ngày trong quá khứ", "PAST_DATE_NOT_ALLOWED");
         }
@@ -528,7 +562,17 @@ public class UserServiceImpl implements UserService {
 
                 if (allocatedDays == null) {
                     if (request.getExpirationDate() != null) {
-                        allocatedDays = Math.max(1, (int) java.time.temporal.ChronoUnit.DAYS.between(LocalDate.now(), request.getExpirationDate()));
+                        long diffDays = ChronoUnit.DAYS.between(today, request.getExpirationDate());
+                        if (diffDays <= 0) {
+                            throw new BadRequestException(
+                                    "Ngày hết hạn trực tiếp phải sau ngày bắt đầu hiệu lực ít nhất 1 ngày (số ngày phân bổ phải lớn hơn 0)",
+                                    "ALLOCATED_DAYS_MUST_BE_POSITIVE"
+                            );
+                        }
+                        if (diffDays > Integer.MAX_VALUE) {
+                            throw new BadRequestException("Số ngày phân bổ vượt quá giới hạn cho phép");
+                        }
+                        allocatedDays = (int) diffDays;
                     } else {
                         allocatedDays = 360; // Gói mặc định quy ước chuẩn 360 ngày / 1 năm
                     }
@@ -539,7 +583,7 @@ public class UserServiceImpl implements UserService {
                     throw new BadRequestException("Quỹ ngày còn lại của đại lý không đủ (còn lại: " + remainingDays + " ngày, yêu cầu: " + allocatedDays + " ngày)");
                 }
 
-                effectiveExpirationDate = LocalDate.now().plusDays(allocatedDays);
+                effectiveExpirationDate = today.plusDays(allocatedDays);
                 if (targetDealer.getPackageExpiryDate() != null && effectiveExpirationDate.isAfter(targetDealer.getPackageExpiryDate())) {
                     throw new BadRequestException("Thời hạn tài khoản vượt quá ngày hết hạn của gói đại lý (" + targetDealer.getPackageExpiryDate() + ")");
                 }
@@ -582,27 +626,50 @@ public class UserServiceImpl implements UserService {
                     if (currentAccounts >= targetDealer.getMaxAccounts()) {
                         throw new BadRequestException("Đại lý đã đạt giới hạn tối đa " + targetDealer.getMaxAccounts() + " tài khoản Thợ cắt");
                     }
-                    if (allocatedDays != null && allocatedDays <= 0) {
-                        throw new BadRequestException("Số ngày phân bổ cho Thợ cắt phải lớn hơn 0");
-                    }
-                    if (allocatedDays == null) {
-                        if (request.getExpirationDate() != null) {
-                            allocatedDays = Math.max(1, (int) java.time.temporal.ChronoUnit.DAYS.between(LocalDate.now(), request.getExpirationDate()));
-                        } else {
+                    if (request.getExpirationDate() != null) {
+                        // Single Source of Truth: when Admin specifies direct expirationDate,
+                        // always compute allocatedDays on the server from today to expirationDate.
+                        long diffDays = ChronoUnit.DAYS.between(today, request.getExpirationDate());
+                        if (diffDays <= 0) {
+                            throw new BadRequestException(
+                                    "Ngày hết hạn trực tiếp phải sau ngày bắt đầu hiệu lực ít nhất 1 ngày (số ngày phân bổ phải lớn hơn 0)",
+                                    "ALLOCATED_DAYS_MUST_BE_POSITIVE"
+                            );
+                        }
+                        if (diffDays > Integer.MAX_VALUE) {
+                            throw new BadRequestException("Số ngày phân bổ vượt quá giới hạn cho phép");
+                        }
+                        allocatedDays = (int) diffDays;
+                        effectiveExpirationDate = request.getExpirationDate();
+                    } else {
+                        if (allocatedDays != null && allocatedDays <= 0) {
+                            throw new BadRequestException("Số ngày phân bổ cho Thợ cắt phải lớn hơn 0");
+                        }
+                        if (allocatedDays == null) {
                             allocatedDays = 360; // Gói mặc định quy ước chuẩn 360 ngày / 1 năm
                         }
+                        effectiveExpirationDate = today.plusDays(allocatedDays);
                     }
                     int remainingDays = targetDealer.getRemainingAllocatedDays();
                     if (allocatedDays > remainingDays) {
                         throw new BadRequestException("Quỹ ngày còn lại của đại lý không đủ (còn lại: " + remainingDays + " ngày, yêu cầu: " + allocatedDays + " ngày)");
                     }
-                    effectiveExpirationDate = LocalDate.now().plusDays(allocatedDays);
                     if (targetDealer.getPackageExpiryDate() != null && effectiveExpirationDate.isAfter(targetDealer.getPackageExpiryDate())) {
                         throw new BadRequestException("Thời hạn tài khoản vượt quá ngày hết hạn của gói đại lý (" + targetDealer.getPackageExpiryDate() + ")");
                     }
                     assignedAgent = resolveDealerAgentUser(targetDealer);
                 } else {
                     targetDealer = null;
+                    if (request.getExpirationDate() != null && request.getAllocatedDays() != null) {
+                        long diffDays = ChronoUnit.DAYS.between(today, request.getExpirationDate());
+                        if (diffDays <= 0) {
+                            throw new BadRequestException(
+                                    "Ngày hết hạn trực tiếp phải sau ngày bắt đầu hiệu lực ít nhất 1 ngày (số ngày phân bổ phải lớn hơn 0)",
+                                    "ALLOCATED_DAYS_MUST_BE_POSITIVE"
+                            );
+                        }
+                        allocatedDays = (int) Math.min(Integer.MAX_VALUE, diffDays);
+                    }
                     if (request.getAgentId() != null && request.getAgentId() > 0) {
                         assignedAgent = userRepository.findById(request.getAgentId())
                                 .filter(u -> u.getRole() == Role.AGENT && !u.isDeleted())
@@ -636,7 +703,8 @@ public class UserServiceImpl implements UserService {
         // With rollback compensation if DB operation fails
         try {
             if (targetDealer != null && assignedRole == Role.USER && allocatedDays != null && allocatedDays > 0) {
-                targetDealer.setUsedAllocatedDays(targetDealer.getUsedAllocatedDays() + allocatedDays);
+                int currentUsed = targetDealer.getUsedAllocatedDays() != null ? targetDealer.getUsedAllocatedDays() : 0;
+                targetDealer.setUsedAllocatedDays(currentUsed + allocatedDays);
                 dealerRepository.save(targetDealer);
             }
 
@@ -730,6 +798,16 @@ public class UserServiceImpl implements UserService {
         boolean isAdmin = currentUserService.isAdmin();
         boolean isAgent = currentUserService.isAgent();
 
+        if (isAgent && !isAdmin) {
+            Long agentDealerId = resolveAgentDealerId(currentUser);
+            if (request.getAgentId() != null && !Objects.equals(request.getAgentId(), currentUser.getId())) {
+                throw new ForbiddenException("Đại lý không được phép gán người dùng cho đại lý khác");
+            }
+            if (request.getDealerId() != null && request.getDealerId() > 0 && !Objects.equals(request.getDealerId(), agentDealerId)) {
+                throw new ForbiddenException("Đại lý không được phép chuyển người dùng sang đại lý khác");
+            }
+        }
+
         String oldEmail = user.getEmail();
         String normalizedEmail = request.getEmail().trim().toLowerCase();
 
@@ -765,7 +843,7 @@ public class UserServiceImpl implements UserService {
         }
 
         LocalDate oldExpirationDate = user.getExpirationDate();
-        LocalDate today = LocalDate.now(BUSINESS_ZONE);
+        LocalDate today = currentBusinessDate();
         if (request.getExpirationDate() != null
                 && !Objects.equals(request.getExpirationDate(), oldExpirationDate)
                 && request.getExpirationDate().isBefore(today)) {
@@ -887,7 +965,7 @@ public class UserServiceImpl implements UserService {
                     throw new BadRequestException("Quỹ ngày còn lại của đại lý không đủ (còn lại: " + remainingDays + " ngày, yêu cầu: " + newDays + " ngày)");
                 }
 
-                LocalDate calculatedExp = LocalDate.now().plusDays(newDays);
+                LocalDate calculatedExp = today.plusDays(newDays);
                 if (targetDealer.getPackageExpiryDate() != null && calculatedExp.isAfter(targetDealer.getPackageExpiryDate())) {
                     throw new BadRequestException("Thời hạn tài khoản vượt quá ngày hết hạn của gói đại lý (" + targetDealer.getPackageExpiryDate() + ")");
                 }
@@ -935,11 +1013,22 @@ public class UserServiceImpl implements UserService {
                 }
 
                 if (request.getAllocatedDays() != null) {
-                    int newDays = request.getAllocatedDays();
+                    int oldDays = user.getAllocatedDays() != null ? user.getAllocatedDays() : 0;
+                    int newDays;
+                    if (isAdmin && request.getExpirationDate() != null && !Objects.equals(request.getExpirationDate(), oldExpirationDate)) {
+                        if (oldExpirationDate != null && !oldExpirationDate.isBefore(today) && oldDays > 0) {
+                            long deltaLong = ChronoUnit.DAYS.between(oldExpirationDate, request.getExpirationDate());
+                            newDays = (int) Math.min(Integer.MAX_VALUE, oldDays + deltaLong);
+                        } else {
+                            long diffLong = ChronoUnit.DAYS.between(today, request.getExpirationDate());
+                            newDays = (int) Math.min(Integer.MAX_VALUE, diffLong);
+                        }
+                    } else {
+                        newDays = request.getAllocatedDays();
+                    }
                     if (newDays <= 0) {
                         throw new BadRequestException("Số ngày phân bổ phải lớn hơn 0");
                     }
-                    int oldDays = user.getAllocatedDays() != null ? user.getAllocatedDays() : 0;
                     if (newDays != oldDays) {
                         Dealer lockedDealer = dealerRepository.findByIdForUpdate(targetDealer.getId())
                                 .orElseThrow(() -> new BadRequestException("Đại lý không tồn tại"));
@@ -958,10 +1047,12 @@ public class UserServiceImpl implements UserService {
                         }
 
                         LocalDate calculatedExp;
-                        if (oldExpirationDate != null && !oldExpirationDate.isBefore(LocalDate.now())) {
+                        if (isAdmin && request.getExpirationDate() != null && !Objects.equals(request.getExpirationDate(), oldExpirationDate)) {
+                            calculatedExp = request.getExpirationDate();
+                        } else if (oldExpirationDate != null && !oldExpirationDate.isBefore(today)) {
                             calculatedExp = oldExpirationDate.plusDays(delta);
                         } else {
-                            calculatedExp = LocalDate.now().plusDays(newDays);
+                            calculatedExp = today.plusDays(newDays);
                         }
 
                         if (lockedDealer.getPackageExpiryDate() != null && calculatedExp.isAfter(lockedDealer.getPackageExpiryDate())) {
@@ -1258,11 +1349,20 @@ public class UserServiceImpl implements UserService {
         } else if (currentUserService.isAgent()) {
             User currentUser = currentUserService.getCurrentUser();
             Long currentAgentId = currentUser.getId();
-            Long agentDealerId = currentUser.getDealer() != null ? currentUser.getDealer().getId() : null;
+            Long agentDealerId = resolveAgentDealerId(currentUser);
 
             user = userRepository.findById(id)
-                    .filter(u -> (u.getAgent() != null && u.getAgent().getId().equals(currentAgentId))
-                            || (agentDealerId != null && u.getDealer() != null && u.getDealer().getId().equals(agentDealerId)))
+                    .filter(u -> {
+                        if (agentDealerId != null) {
+                            if (u.getDealer() != null) {
+                                return u.getDealer().getId().equals(agentDealerId);
+                            }
+                            return u.getAgent() != null && u.getAgent().getId().equals(currentAgentId);
+                        }
+                        return u.getDealer() == null
+                                && u.getAgent() != null
+                                && u.getAgent().getId().equals(currentAgentId);
+                    })
                     .orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + id));
         } else {
             throw new ForbiddenException("Access denied: insufficient privileges");
@@ -1273,6 +1373,21 @@ public class UserServiceImpl implements UserService {
         }
 
         return user;
+    }
+
+    private Long resolveAgentDealerId(User agentUser) {
+        if (agentUser == null) {
+            return null;
+        }
+        if (agentUser.getDealer() != null && !agentUser.getDealer().isDeleted()) {
+            return agentUser.getDealer().getId();
+        }
+        if (agentUser.getId() != null) {
+            return dealerRepository.findByAgentUserIdAndDeletedFalse(agentUser.getId())
+                    .map(Dealer::getId)
+                    .orElse(null);
+        }
+        return null;
     }
 
     private User resolveDealerAgentUser(Dealer dealer) {

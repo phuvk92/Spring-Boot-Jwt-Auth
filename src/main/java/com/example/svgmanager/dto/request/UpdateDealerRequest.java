@@ -55,6 +55,9 @@ public class UpdateDealerRequest {
     private String notes;
 
     // --- Thông tin tài khoản AGENT liên kết ---
+    @Schema(description = "ID tài khoản AGENT có sẵn cần liên kết với đại lý (nếu đại lý chưa có AGENT)", example = "3")
+    private Long existingAgentUserId;
+
     @Size(min = 3, max = 50, message = "Tên đăng nhập phải từ 3 đến 50 ký tự")
     @Pattern(regexp = "^[A-Za-z0-9_-]+$", message = "Chỉ được sử dụng chữ cái tiếng Anh, số, dấu gạch dưới (_) và dấu gạch ngang (-)")
     @Schema(description = "Tên đăng nhập (chỉ dùng nếu đại lý cũ chưa có AGENT)", example = "agent_saigon")
@@ -158,6 +161,14 @@ public class UpdateDealerRequest {
 
     public void setStatus(String status) {
         this.status = status;
+    }
+
+    public Long getExistingAgentUserId() {
+        return existingAgentUserId;
+    }
+
+    public void setExistingAgentUserId(Long existingAgentUserId) {
+        this.existingAgentUserId = existingAgentUserId;
     }
 
     public String getNotes() {

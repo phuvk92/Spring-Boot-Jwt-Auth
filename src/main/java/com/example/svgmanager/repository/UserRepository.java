@@ -91,12 +91,12 @@ public interface UserRepository extends JpaRepository<User, Long>, JpaSpecificat
     @Query("SELECT COUNT(DISTINCT u.id) FROM User u WHERE (u.deleted IS NULL OR u.deleted = false) AND u.role = :role")
     long countByRoleAndDeletedFalse(@Param("role") Role role);
 
-    @Query("SELECT COUNT(DISTINCT u.id) FROM User u WHERE (u.deleted IS NULL OR u.deleted = false) AND u.role = :role " +
-            "AND (u.agent.id = :agentId OR (u.dealer IS NOT NULL AND u.dealer.id = :dealerId))")
+    @Query("SELECT COUNT(DISTINCT u.id) FROM User u LEFT JOIN u.dealer d LEFT JOIN u.agent a WHERE (u.deleted IS NULL OR u.deleted = false) AND u.role = :role " +
+            "AND ((d.id = :dealerId) OR (d IS NULL AND a.id = :agentId))")
     long countByRoleAndDeletedFalseAndAgentScope(@Param("role") Role role, @Param("agentId") Long agentId, @Param("dealerId") Long dealerId);
 
-    @Query("SELECT COUNT(DISTINCT u.id) FROM User u WHERE (u.deleted IS NULL OR u.deleted = false) AND u.role = :role " +
-            "AND u.agent.id = :agentId")
+    @Query("SELECT COUNT(DISTINCT u.id) FROM User u LEFT JOIN u.dealer d LEFT JOIN u.agent a WHERE (u.deleted IS NULL OR u.deleted = false) AND u.role = :role " +
+            "AND d IS NULL AND a.id = :agentId")
     long countByRoleAndDeletedFalseAndAgentId(@Param("role") Role role, @Param("agentId") Long agentId);
 
     // ── Monotonic timestamp updates (UTC) ─────────────────────────────────────

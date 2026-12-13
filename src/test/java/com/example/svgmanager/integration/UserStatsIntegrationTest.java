@@ -399,4 +399,32 @@ class UserStatsIntegrationTest {
                 .andExpect(jsonPath("$.userCount", is(2)))
                 .andExpect(jsonPath("$.total", is(3)));
     }
+
+    @Test
+    @DisplayName("Bảo mật Multi-Tenant: AGENT không thể xem hoặc sửa user thuộc đại lý khác kể cả khi agent_id trỏ nhầm hoặc truyền dealerId khác")
+    void testAgentCannotAccessUsersOfAnotherDealerEvenWithStaleAgentId() throws Exception {
+        // Assign stale agentA on cutterB1 (who belongs to dealerB)
+        cutterB1.setAgent(agentA);
+        userRepository.save(cutterB1);
+
+        // Listing & stats for agentA must still exclude cutterB1
+        mockMvc.perform(get("/api/users").with(jwtAgentA()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements", is(3)));
+
+        mockMvc.perform(get("/api/users/stats").with(jwtAgentA()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.userCount", is(2)))
+                .andExpect(jsonPath("$.total", is(3)));
+
+        // Direct detail lookup of cutterB1 must be denied (404)
+        mockMvc.perform(get("/api/users/" + cutterB1.getId()).with(jwtAgentA()))
+                .andExpect(status().isNotFound());
+
+        // Cross-dealer query parameter must be rejected (403)
+        mockMvc.perform(get("/api/users?dealerId=" + dealerB.getId()).with(jwtAgentA()))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/users/stats?dealerId=" + dealerB.getId()).with(jwtAgentA()))
+                .andExpect(status().isForbidden());
+    }
 }

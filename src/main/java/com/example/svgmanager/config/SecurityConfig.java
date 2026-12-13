@@ -121,6 +121,8 @@ public class SecurityConfig {
                         // Session monitoring & heartbeat V2 endpoints
                         .requestMatchers("/api/v2/sessions/heartbeat").authenticated()
                         .requestMatchers("/api/v2/sessions/**").hasAnyRole("ADMIN", "AGENT")
+                        // Cut History V2 endpoints (ADMIN global, AGENT tenant-isolated)
+                        .requestMatchers("/api/v2/cut-history/**").hasAnyRole("ADMIN", "AGENT")
                         // Internal client endpoints
                         .requestMatchers("/api/internal/**").hasAnyRole("ADMIN", "AGENT", "USER")
                         // Public Swagger / OpenAPI endpoints

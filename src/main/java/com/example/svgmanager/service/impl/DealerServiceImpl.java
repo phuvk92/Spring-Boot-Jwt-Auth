@@ -28,6 +28,8 @@ import com.example.svgmanager.repository.UserRepository;
 import com.example.svgmanager.security.CurrentUserService;
 import com.example.svgmanager.service.DealerService;
 import com.example.svgmanager.service.KeycloakUserService;
+import jakarta.persistence.criteria.Join;
+import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,6 +50,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -135,8 +138,8 @@ public class DealerServiceImpl implements DealerService {
 
             // Data scope isolation: AGENT only sees their own dealer
             if (!currentUserService.isAdmin()) {
-                User currentUser = currentUserService.getCurrentUser();
-                Long agentDealerId = currentUser.getDealer() != null ? currentUser.getDealer().getId() : -1L;
+                Dealer agentDealer = resolveAgentDealer(currentUserService.getCurrentUser());
+                Long agentDealerId = agentDealer != null ? agentDealer.getId() : -1L;
                 predicates.add(cb.equal(root.get("id"), agentDealerId));
             }
 
@@ -150,13 +153,20 @@ public class DealerServiceImpl implements DealerService {
 
             if (cleanSearch != null) {
                 String pattern = "%" + cleanSearch.toLowerCase() + "%";
+                Join<Dealer, User> agentJoin = root.join("agentUser", JoinType.LEFT);
                 Predicate codeMatch = cb.like(cb.lower(root.get("code")), pattern);
                 Predicate nameMatch = cb.like(cb.lower(root.get("name")), pattern);
                 Predicate contactMatch = cb.like(cb.lower(root.get("contactPerson")), pattern);
                 Predicate phoneMatch = cb.like(cb.lower(root.get("phone")), pattern);
                 Predicate emailMatch = cb.like(cb.lower(root.get("email")), pattern);
                 Predicate regionMatch = cb.like(cb.lower(root.get("region")), pattern);
-                predicates.add(cb.or(codeMatch, nameMatch, contactMatch, phoneMatch, emailMatch, regionMatch));
+                Predicate agentUsernameMatch = cb.like(cb.lower(agentJoin.get("username")), pattern);
+                Predicate agentEmailMatch = cb.like(cb.lower(agentJoin.get("email")), pattern);
+                Predicate agentFullNameMatch = cb.like(cb.lower(agentJoin.get("fullName")), pattern);
+                predicates.add(cb.or(
+                        codeMatch, nameMatch, contactMatch, phoneMatch, emailMatch, regionMatch,
+                        agentUsernameMatch, agentEmailMatch, agentFullNameMatch
+                ));
             }
 
             return cb.and(predicates.toArray(new Predicate[0]));
@@ -183,9 +193,9 @@ public class DealerServiceImpl implements DealerService {
     @Transactional(readOnly = true)
     public List<DealerResponse> getAllDealers() {
         if (!currentUserService.isAdmin()) {
-            User currentUser = currentUserService.getCurrentUser();
-            if (currentUser.getDealer() != null) {
-                return List.of(mapToResponse(currentUser.getDealer()));
+            Dealer agentDealer = resolveAgentDealer(currentUserService.getCurrentUser());
+            if (agentDealer != null) {
+                return List.of(mapToResponse(agentDealer));
             }
             return List.of();
         }
@@ -201,8 +211,8 @@ public class DealerServiceImpl implements DealerService {
                 .orElseThrow(() -> new ResourceNotFoundException("Đại lý không tồn tại với ID: " + id));
 
         if (!currentUserService.isAdmin()) {
-            User currentUser = currentUserService.getCurrentUser();
-            if (currentUser.getDealer() == null || !currentUser.getDealer().getId().equals(id)) {
+            Dealer agentDealer = resolveAgentDealer(currentUserService.getCurrentUser());
+            if (agentDealer == null || !agentDealer.getId().equals(id)) {
                 throw new ForbiddenException("Không có quyền xem thông tin của đại lý khác");
             }
         }
@@ -480,7 +490,41 @@ public class DealerServiceImpl implements DealerService {
             }
         }
 
-        if (agentUser != null) {
+        if (agentUser == null && request.getExistingAgentUserId() != null) {
+            User existingAgent = userRepository.findById(request.getExistingAgentUserId())
+                    .filter(u -> !u.isDeleted())
+                    .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy tài khoản đại lý với ID: " + request.getExistingAgentUserId()));
+            if (existingAgent.getRole() != Role.AGENT) {
+                throw new BadRequestException("Chỉ có thể liên kết tài khoản có vai trò AGENT vào đại lý");
+            }
+            if (existingAgent.getDealer() != null && !existingAgent.getDealer().isDeleted()
+                    && !Objects.equals(existingAgent.getDealer().getId(), dealer.getId())) {
+                throw new ConflictException(
+                        "Tài khoản AGENT '" + existingAgent.getUsername() + "' đã được liên kết với đại lý '" + existingAgent.getDealer().getName() + "'",
+                        "CONFLICT",
+                        "existingAgentUserId"
+                );
+            }
+            Optional<Dealer> linkedElsewhere = dealerRepository.findByAgentUserIdAndDeletedFalse(existingAgent.getId());
+            if (linkedElsewhere.isPresent() && !Objects.equals(linkedElsewhere.get().getId(), dealer.getId())) {
+                throw new ConflictException(
+                        "Tài khoản AGENT '" + existingAgent.getUsername() + "' đã được liên kết với đại lý '" + linkedElsewhere.get().getName() + "'",
+                        "CONFLICT",
+                        "existingAgentUserId"
+                );
+            }
+            if (userRepository.existsByDealerIdAndRoleAndIdNotAndDeletedFalse(dealer.getId(), Role.AGENT, existingAgent.getId())) {
+                throw new ConflictException("Đại lý '" + dealer.getName() + "' đã có tài khoản AGENT liên kết");
+            }
+            existingAgent.setDealer(dealer);
+            existingAgent.setAgent(null);
+            existingAgent.setAllocatedDays(0);
+            existingAgent.setExpirationDate(null);
+            userRepository.save(existingAgent);
+            dealer.setAgentUser(existingAgent);
+            log.info("[DEALER_AGENT_LINKED] Linked existing AGENT '{}' (id={}) to dealer '{}' (id={})",
+                    existingAgent.getUsername(), existingAgent.getId(), dealer.getName(), dealer.getId());
+        } else if (agentUser != null) {
             boolean agentChanged = false;
             String newAgentUsername = UsernameUtils.validateOptionalUsername(request.getAgentUsername(), "agentUsername");
             if (newAgentUsername != null && !newAgentUsername.equals(agentUser.getUsername())) {
@@ -782,8 +826,8 @@ public class DealerServiceImpl implements DealerService {
                 .orElseThrow(() -> new ResourceNotFoundException("Đại lý không tồn tại với ID: " + id));
 
         if (!currentUserService.isAdmin()) {
-            User currentUser = currentUserService.getCurrentUser();
-            if (currentUser.getDealer() == null || !currentUser.getDealer().getId().equals(id)) {
+            Dealer agentDealer = resolveAgentDealer(currentUserService.getCurrentUser());
+            if (agentDealer == null || !agentDealer.getId().equals(id)) {
                 throw new ForbiddenException("Không có quyền xem thông tin gói của đại lý khác");
             }
         }
@@ -810,10 +854,9 @@ public class DealerServiceImpl implements DealerService {
     @Override
     @Transactional(readOnly = true)
     public DealerPackageResponse getMyDealerPackage() {
-        User currentUser = currentUserService.getCurrentUser();
-        Dealer dealer = currentUser.getDealer();
+        Dealer dealer = resolveAgentDealer(currentUserService.getCurrentUser());
         if (dealer == null) {
-            throw new BadRequestException("Tài khoản của bạn chưa được liên kết với đại lý nào");
+            throw new BadRequestException("Tài khoản của bạn chưa được liên kết với đại lý nào", ErrorCodes.DEALER_NOT_LINKED);
         }
         return getDealerPackage(dealer.getId());
     }
@@ -825,8 +868,8 @@ public class DealerServiceImpl implements DealerService {
                 .orElseThrow(() -> new ResourceNotFoundException("Đại lý không tồn tại với ID: " + id));
 
         if (!currentUserService.isAdmin()) {
-            User currentUser = currentUserService.getCurrentUser();
-            if (currentUser.getDealer() == null || !currentUser.getDealer().getId().equals(id)) {
+            Dealer agentDealer = resolveAgentDealer(currentUserService.getCurrentUser());
+            if (agentDealer == null || !agentDealer.getId().equals(id)) {
                 throw new ForbiddenException("Không có quyền xem danh sách người dùng của đại lý khác");
             }
         }
@@ -835,6 +878,17 @@ public class DealerServiceImpl implements DealerService {
         return users.stream()
                 .map(userMapper::toUserResponse)
                 .collect(Collectors.toList());
+    }
+
+    private Dealer resolveAgentDealer(User currentUser) {
+        if (currentUser == null) {
+            return null;
+        }
+        Dealer dealer = currentUser.getDealer();
+        if (dealer != null && !dealer.isDeleted()) {
+            return dealer;
+        }
+        return dealerRepository.findByAgentUserIdAndDeletedFalse(currentUser.getId()).orElse(null);
     }
 
     private DealerResponse mapToResponse(Dealer dealer) {

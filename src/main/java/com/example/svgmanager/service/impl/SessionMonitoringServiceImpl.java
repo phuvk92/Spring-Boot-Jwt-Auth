@@ -2,6 +2,7 @@ package com.example.svgmanager.service.impl;
 
 import com.example.svgmanager.dto.request.HeartbeatRequest;
 import com.example.svgmanager.dto.response.*;
+import com.example.svgmanager.entity.Dealer;
 import com.example.svgmanager.entity.DeviceStatus;
 import com.example.svgmanager.entity.User;
 import com.example.svgmanager.entity.UserDevice;
@@ -22,6 +23,8 @@ import com.example.svgmanager.service.SessionMonitoringService;
 import com.example.svgmanager.service.UserDeviceService;
 import com.example.svgmanager.service.impl.SessionPresenceEvaluator.DeviceEvaluation;
 import com.example.svgmanager.service.impl.SessionPresenceEvaluator.UserEvaluation;
+import jakarta.persistence.criteria.Join;
+import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.Predicate;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
@@ -393,7 +396,9 @@ public class SessionMonitoringServiceImpl implements SessionMonitoringService {
             return new ScopeContext(true, currentUserService.getCurrentUser(), requestedDealerId);
         }
         User agent = currentUserService.getCurrentUser();
-        Long agentDealerId = agent.getDealer() != null ? agent.getDealer().getId() : null;
+        Long agentDealerId = (agent.getDealer() != null && !agent.getDealer().isDeleted())
+                ? agent.getDealer().getId()
+                : null;
         return new ScopeContext(false, agent, agentDealerId);
     }
 
@@ -401,17 +406,19 @@ public class SessionMonitoringServiceImpl implements SessionMonitoringService {
         Specification<User> spec = (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
             predicates.add(cb.or(cb.isNull(root.get("deleted")), cb.isFalse(root.get("deleted"))));
+            Join<User, Dealer> dealerJoin = root.join("dealer", JoinType.LEFT);
+            Join<User, User> agentJoin = root.join("agent", JoinType.LEFT);
             if (!scope.isAdmin()) {
                 if (scope.dealerId() != null) {
                     predicates.add(cb.or(
-                            cb.equal(root.get("agent").get("id"), scope.currentUser().getId()),
-                            cb.equal(root.get("dealer").get("id"), scope.dealerId())
+                            cb.equal(dealerJoin.get("id"), scope.dealerId()),
+                            cb.and(cb.isNull(dealerJoin.get("id")), cb.equal(agentJoin.get("id"), scope.currentUser().getId()))
                     ));
                 } else {
-                    predicates.add(cb.equal(root.get("agent").get("id"), scope.currentUser().getId()));
+                    predicates.add(cb.equal(agentJoin.get("id"), scope.currentUser().getId()));
                 }
             } else if (scope.dealerId() != null) {
-                predicates.add(cb.equal(root.get("dealer").get("id"), scope.dealerId()));
+                predicates.add(cb.equal(dealerJoin.get("id"), scope.dealerId()));
             }
             return cb.and(predicates.toArray(new Predicate[0]));
         };
@@ -436,10 +443,12 @@ public class SessionMonitoringServiceImpl implements SessionMonitoringService {
 
         if (!scope.isAdmin()) {
             boolean matchesSelf = scope.currentUser() != null && Objects.equals(userId, scope.currentUser().getId());
-            boolean matchesAgent = user.getAgent() != null && Objects.equals(user.getAgent().getId(), scope.currentUser().getId());
             boolean matchesDealer = scope.dealerId() != null && user.getDealer() != null
                     && Objects.equals(user.getDealer().getId(), scope.dealerId());
-            if (!matchesSelf && !matchesAgent && !matchesDealer) {
+            boolean matchesAgent = user.getAgent() != null
+                    && Objects.equals(user.getAgent().getId(), scope.currentUser().getId())
+                    && (scope.dealerId() == null || user.getDealer() == null);
+            if (!matchesSelf && !matchesDealer && !matchesAgent) {
                 throw new ResourceNotFoundException("User not found with id: " + userId);
             }
         }

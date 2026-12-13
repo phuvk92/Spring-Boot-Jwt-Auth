@@ -7,6 +7,7 @@ import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -180,7 +181,7 @@ public class Dealer {
     }
 
     public boolean isPackageExpired() {
-        return packageExpiryDate != null && LocalDate.now().isAfter(packageExpiryDate);
+        return packageExpiryDate != null && LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).isAfter(packageExpiryDate);
     }
 
     public boolean isPackageActive() {

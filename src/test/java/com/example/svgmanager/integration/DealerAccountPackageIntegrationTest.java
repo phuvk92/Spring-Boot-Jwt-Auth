@@ -1,6 +1,7 @@
 package com.example.svgmanager.integration;
 
 import com.example.svgmanager.dto.request.CreateUserRequest;
+import com.example.svgmanager.dto.request.UpdateDealerRequest;
 import com.example.svgmanager.dto.request.UpdateUserRequest;
 import com.example.svgmanager.entity.Dealer;
 import com.example.svgmanager.entity.Role;
@@ -256,5 +257,143 @@ class DealerAccountPackageIntegrationTest {
         Dealer afterDelete = dealerRepository.findById(dealer.getId()).orElseThrow();
         // Quỹ ngày đã sử dụng vẫn là 360, không bị trừ về 0
         assertThat(afterDelete.getUsedAllocatedDays()).isEqualTo(360);
+    }
+
+    @Test
+    @DisplayName("ADMIN tạo user với ngày hết hạn tùy chỉnh: BE tự tính lại số ngày chuẩn, lưu đúng ngày và trừ đúng quỹ đại lý")
+    void testAdminCreateUser_CustomExpirationDate_SyncsDaysAndDeductsExactPool() throws Exception {
+        LocalDate businessToday = LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
+        LocalDate customTarget = businessToday.plusDays(10);
+
+        CreateUserRequest req = CreateUserRequest.builder()
+                .username("admin_custom_exp_10d")
+                .email("admin_custom_exp_10d@example.com")
+                .fullName("Admin Custom Exp 10d")
+                .password("Password123!")
+                .role(Role.USER)
+                .dealerId(dealer.getId())
+                .allocatedDays(360) // stale/mismatched value must be overridden by backend
+                .expirationDate(customTarget)
+                .build();
+
+        mockMvc.perform(post("/api/users")
+                        .with(jwtAdmin())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.allocatedDays").value(10))
+                .andExpect(jsonPath("$.expirationDate").value(customTarget.toString()));
+
+        User saved = userRepository.findByUsername("admin_custom_exp_10d").orElseThrow();
+        assertThat(saved.getAllocatedDays()).isEqualTo(10);
+        assertThat(saved.getExpirationDate()).isEqualTo(customTarget);
+
+        Dealer updatedDealer = dealerRepository.findById(dealer.getId()).orElseThrow();
+        assertThat(updatedDealer.getUsedAllocatedDays()).isEqualTo(10);
+        assertThat(updatedDealer.getRemainingAllocatedDays()).isEqualTo(3590);
+        assertThat(historyRepository.findByDealerIdOrderByCreatedAtDesc(dealer.getId()))
+                .anySatisfy(h -> assertThat(h.getChangeDays()).isEqualTo(10));
+    }
+
+    @Test
+    @DisplayName("ADMIN tạo user với ngày hết hạn tùy chỉnh bằng hôm nay (0 ngày) -> 400 ALLOCATED_DAYS_MUST_BE_POSITIVE")
+    void testAdminCreateUser_CustomExpirationEqualsToday_Rejected() throws Exception {
+        LocalDate businessToday = LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
+
+        CreateUserRequest req = CreateUserRequest.builder()
+                .username("admin_custom_today")
+                .email("admin_custom_today@example.com")
+                .password("Password123!")
+                .role(Role.USER)
+                .dealerId(dealer.getId())
+                .expirationDate(businessToday)
+                .build();
+
+        mockMvc.perform(post("/api/users")
+                        .with(jwtAdmin())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("ALLOCATED_DAYS_MUST_BE_POSITIVE"));
+
+        Dealer unchanged = dealerRepository.findById(dealer.getId()).orElseThrow();
+        assertThat(unchanged.getUsedAllocatedDays()).isEqualTo(0);
+    }
+
+    @Test
+    @DisplayName("Tìm kiếm đại lý theo username/email của AGENT liên kết và gán AGENT có sẵn qua PUT /api/dealers/{id}")
+    void testSearchDealersByAgentAndLinkExistingAgent() throws Exception {
+        Dealer emptyDealer = dealerRepository.save(Dealer.builder()
+                .code("DL-UNLINKED")
+                .name("Đại lý chưa có Agent")
+                .status("ACTIVE")
+                .maxAccounts(5)
+                .totalAllocatedDays(1000)
+                .usedAllocatedDays(0)
+                .packageStartDate(LocalDate.now())
+                .packageExpiryDate(LocalDate.now().plusYears(1))
+                .packageStatus("ACTIVE")
+                .deleted(false)
+                .build());
+
+        User orphanAgent = userRepository.save(User.builder()
+                .keycloakUserId("kc-orphan-agent-uuid")
+                .username("orphan_agent_test")
+                .email("orphan_agent@example.com")
+                .fullName("Orphan Agent")
+                .role(Role.AGENT)
+                .dealer(null)
+                .enabled(true)
+                .deleted(false)
+                .build());
+
+        // 1. Linking orphanAgent to emptyDealer via UpdateDealerRequest.existingAgentUserId
+        UpdateDealerRequest linkReq = new UpdateDealerRequest();
+        linkReq.setCode(emptyDealer.getCode());
+        linkReq.setName(emptyDealer.getName());
+        linkReq.setStatus("ACTIVE");
+        linkReq.setExistingAgentUserId(orphanAgent.getId());
+
+        mockMvc.perform(put("/api/dealers/{id}", emptyDealer.getId())
+                        .with(jwtAdmin())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(linkReq)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.agentUserId").value(orphanAgent.getId()))
+                .andExpect(jsonPath("$.agentUsername").value("orphan_agent_test"));
+
+        // 2. Searching GET /api/dealers?search=orphan_agent finds the linked dealer
+        mockMvc.perform(get("/api/dealers")
+                        .param("search", "orphan_agent")
+                        .with(jwtAdmin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].id").value(emptyDealer.getId()))
+                .andExpect(jsonPath("$.content[0].agentUsername").value("orphan_agent_test"));
+
+        // 3. Re-linking already-linked agent_pkg to another dealer fails with 409 Conflict
+        Dealer anotherEmpty = dealerRepository.save(Dealer.builder()
+                .code("DL-OTHER")
+                .name("Đại lý khác")
+                .status("ACTIVE")
+                .maxAccounts(5)
+                .totalAllocatedDays(1000)
+                .usedAllocatedDays(0)
+                .packageStartDate(LocalDate.now())
+                .packageExpiryDate(LocalDate.now().plusYears(1))
+                .packageStatus("ACTIVE")
+                .deleted(false)
+                .build());
+        UpdateDealerRequest conflictReq = new UpdateDealerRequest();
+        conflictReq.setCode(anotherEmpty.getCode());
+        conflictReq.setName(anotherEmpty.getName());
+        conflictReq.setStatus("ACTIVE");
+        conflictReq.setExistingAgentUserId(orphanAgent.getId());
+
+        mockMvc.perform(put("/api/dealers/{id}", anotherEmpty.getId())
+                        .with(jwtAdmin())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(conflictReq)))
+                .andExpect(status().isConflict());
     }
 }
