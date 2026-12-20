@@ -69,6 +69,7 @@ public class UserMapper {
                 : Math.max(1, defaultMaxDevices));
 
         response.setAvatar(user.getAvatar());
+        response.setDefaultUnit(user.getDefaultUnit());
         response.setLastLoginAt(user.getLastLoginAt());
         response.setLastLogoutAt(user.getLastLogoutAt());
         response.setLastSeenAt(user.getLastSeenAt());

@@ -17,6 +17,10 @@ public class UpdateProfileRequest {
     @Schema(description = "Ảnh đại diện (Data URI hoặc URL)")
     private String avatar;
 
+    @Size(max = 20, message = "Đơn vị đo tối đa 20 ký tự")
+    @Schema(example = "mm", description = "Đơn vị đo mặc định (mm, cm, inch)")
+    private String defaultUnit;
+
     public UpdateProfileRequest() {
     }
 
@@ -48,5 +52,13 @@ public class UpdateProfileRequest {
 
     public void setAvatar(String avatar) {
         this.avatar = avatar;
+    }
+
+    public String getDefaultUnit() {
+        return defaultUnit;
+    }
+
+    public void setDefaultUnit(String defaultUnit) {
+        this.defaultUnit = defaultUnit;
     }
 }

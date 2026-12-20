@@ -18,6 +18,7 @@ import com.example.svgmanager.repository.PartLibraryCategoryRepository;
 import com.example.svgmanager.repository.UserPartCategoryPermissionRepository;
 import com.example.svgmanager.entity.Dealer;
 import com.example.svgmanager.entity.DealerPackageHistory;
+import com.example.svgmanager.entity.DeviceStatus;
 import com.example.svgmanager.entity.Role;
 import com.example.svgmanager.entity.User;
 import com.example.svgmanager.exception.BadRequestException;
@@ -465,16 +466,24 @@ public class UserServiceImpl implements UserService {
 
     private UserResponse enrichUserResponse(User user, List<UserDevice> devices, SessionSnapshot snapshot) {
         UserResponse response = userMapper.toUserResponse(user);
-        if (response != null && sessionPresenceEvaluator != null) {
-            UserEvaluation eval = sessionPresenceEvaluator.evaluateUser(user, devices, snapshot);
-            response.setSessionStatus(eval.sessionStatus());
-            response.setPresenceStatus(eval.presenceStatus());
-            response.setActiveSessionCount(eval.activeSessionCount());
-            response.setSessionStartedAt(eval.sessionStartedAt());
-            response.setSessionLastAccessAt(eval.sessionLastAccessAt());
-            response.setClientTypes(eval.clientTypes());
-            response.setSessionCheckedAt(eval.checkedAt());
-            response.setSessionVerified(eval.sessionVerified());
+        if (response != null) {
+            if (devices != null) {
+                int activeCount = (int) devices.stream()
+                        .filter(d -> d != null && d.getStatus() == DeviceStatus.ACTIVE)
+                        .count();
+                response.setActiveDeviceCount(activeCount);
+            }
+            if (sessionPresenceEvaluator != null) {
+                UserEvaluation eval = sessionPresenceEvaluator.evaluateUser(user, devices, snapshot);
+                response.setSessionStatus(eval.sessionStatus());
+                response.setPresenceStatus(eval.presenceStatus());
+                response.setActiveSessionCount(eval.activeSessionCount());
+                response.setSessionStartedAt(eval.sessionStartedAt());
+                response.setSessionLastAccessAt(eval.sessionLastAccessAt());
+                response.setClientTypes(eval.clientTypes());
+                response.setSessionCheckedAt(eval.checkedAt());
+                response.setSessionVerified(eval.sessionVerified());
+            }
         }
         return response;
     }
@@ -1162,15 +1171,17 @@ public class UserServiceImpl implements UserService {
     @Transactional
     public void resetPassword(Long id, ResetPasswordRequest request) {
         User currentUser = currentUserService.getCurrentUser();
-        if (!currentUserService.isAdmin()) {
-            throw new ForbiddenException("Chỉ ADMIN mới có quyền đặt lại mật khẩu cho người dùng");
+        boolean isAdmin = currentUserService.isAdmin();
+        boolean isAgent = currentUserService.isAgent();
+        if (!isAdmin && !isAgent) {
+            throw new ForbiddenException("Bạn không có quyền đặt lại mật khẩu cho người dùng");
         }
 
-        User user = userRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + id));
-
-        if (user.isDeleted()) {
-            throw new ResourceNotFoundException("User not found with id: " + id);
+        User user = findScopedUserById(id);
+        if (!isAdmin) {
+            if (user.getRole() != Role.USER || Objects.equals(user.getId(), currentUser.getId())) {
+                throw new ForbiddenException("Đại lý chỉ được đặt lại mật khẩu cho tài khoản Thợ cắt thuộc đại lý của mình");
+            }
         }
 
         String keycloakUserId = user.getKeycloakUserId();
@@ -1347,6 +1358,9 @@ public class UserServiceImpl implements UserService {
 
             user = userRepository.findById(id)
                     .filter(u -> {
+                        if (u.getId().equals(currentAgentId)) {
+                            return true;
+                        }
                         if (agentDealerId != null) {
                             if (u.getDealer() != null) {
                                 return u.getDealer().getId().equals(agentDealerId);

@@ -175,8 +175,8 @@ public class UserController {
     }
 
     @PostMapping("/{id}/reset-password")
-    @PreAuthorize("hasRole('ADMIN')")
-    @Operation(summary = "Reset user password (Admin only)", description = "Sets a new password for the specified user in Keycloak. ADMIN role only.")
+    @PreAuthorize("hasAnyRole('ADMIN', 'AGENT')")
+    @Operation(summary = "Reset user password (Admin or scoped Agent for worker)", description = "Sets a new password for the specified user in Keycloak. ADMIN: any user; AGENT: USER accounts within own dealer.")
     @ApiResponses(value = {
             @ApiResponse(responseCode = "200", description = "Password reset successfully"),
             @ApiResponse(responseCode = "400", description = "Invalid password format or Keycloak error", content = @Content(schema = @Schema(implementation = ErrorResponse.class))),

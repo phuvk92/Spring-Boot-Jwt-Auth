@@ -61,6 +61,42 @@ public class DealerBranding {
     @Column(name = "logo_png")
     private byte[] logoPng;
 
+    @Column(name = "receipt_footer", length = 500)
+    private String receiptFooter;
+
+    @Column(name = "print_logo_on_receipt")
+    private Boolean printLogoOnReceipt;
+
+    @Column(name = "watermark_pdf")
+    private Boolean watermarkPdf;
+
+    @Column(name = "login_bg_storage_key", length = 500)
+    private String loginBgStorageKey;
+
+    @Column(name = "login_bg_filename", length = 255)
+    private String loginBgFilename;
+
+    @Column(name = "login_bg_content_type", length = 100)
+    private String loginBgContentType;
+
+    @Column(name = "watermark_storage_key", length = 500)
+    private String watermarkStorageKey;
+
+    @Column(name = "watermark_filename", length = 255)
+    private String watermarkFilename;
+
+    @Column(name = "watermark_content_type", length = 100)
+    private String watermarkContentType;
+
+    @Column(name = "app_icon_storage_key", length = 500)
+    private String appIconStorageKey;
+
+    @Column(name = "app_icon_filename", length = 255)
+    private String appIconFilename;
+
+    @Column(name = "app_icon_content_type", length = 100)
+    private String appIconContentType;
+
     @CreatedDate
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
@@ -97,4 +133,28 @@ public class DealerBranding {
     public void setLogoPng(byte[] logoPng) { this.logoPng = logoPng; }
     public LocalDateTime getCreatedAt() { return createdAt; }
     public LocalDateTime getUpdatedAt() { return updatedAt; }
+    public String getReceiptFooter() { return receiptFooter; }
+    public void setReceiptFooter(String receiptFooter) { this.receiptFooter = receiptFooter; }
+    public Boolean getPrintLogoOnReceipt() { return printLogoOnReceipt; }
+    public void setPrintLogoOnReceipt(Boolean printLogoOnReceipt) { this.printLogoOnReceipt = printLogoOnReceipt; }
+    public Boolean getWatermarkPdf() { return watermarkPdf; }
+    public void setWatermarkPdf(Boolean watermarkPdf) { this.watermarkPdf = watermarkPdf; }
+    public String getLoginBgStorageKey() { return loginBgStorageKey; }
+    public void setLoginBgStorageKey(String loginBgStorageKey) { this.loginBgStorageKey = loginBgStorageKey; }
+    public String getLoginBgFilename() { return loginBgFilename; }
+    public void setLoginBgFilename(String loginBgFilename) { this.loginBgFilename = loginBgFilename; }
+    public String getLoginBgContentType() { return loginBgContentType; }
+    public void setLoginBgContentType(String loginBgContentType) { this.loginBgContentType = loginBgContentType; }
+    public String getWatermarkStorageKey() { return watermarkStorageKey; }
+    public void setWatermarkStorageKey(String watermarkStorageKey) { this.watermarkStorageKey = watermarkStorageKey; }
+    public String getWatermarkFilename() { return watermarkFilename; }
+    public void setWatermarkFilename(String watermarkFilename) { this.watermarkFilename = watermarkFilename; }
+    public String getWatermarkContentType() { return watermarkContentType; }
+    public void setWatermarkContentType(String watermarkContentType) { this.watermarkContentType = watermarkContentType; }
+    public String getAppIconStorageKey() { return appIconStorageKey; }
+    public void setAppIconStorageKey(String appIconStorageKey) { this.appIconStorageKey = appIconStorageKey; }
+    public String getAppIconFilename() { return appIconFilename; }
+    public void setAppIconFilename(String appIconFilename) { this.appIconFilename = appIconFilename; }
+    public String getAppIconContentType() { return appIconContentType; }
+    public void setAppIconContentType(String appIconContentType) { this.appIconContentType = appIconContentType; }
 }

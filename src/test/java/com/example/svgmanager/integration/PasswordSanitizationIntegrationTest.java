@@ -6,8 +6,10 @@ import com.example.svgmanager.dto.request.CreateUserRequest;
 import com.example.svgmanager.dto.request.ResetPasswordRequest;
 import com.example.svgmanager.dto.request.UpdateUserRequest;
 import com.example.svgmanager.dto.internal.InternalChangePasswordRequest;
+import com.example.svgmanager.entity.Dealer;
 import com.example.svgmanager.entity.Role;
 import com.example.svgmanager.entity.User;
+import com.example.svgmanager.repository.DealerRepository;
 import com.example.svgmanager.repository.UserRepository;
 import com.example.svgmanager.service.AuthService;
 import com.example.svgmanager.service.InternalAuthService;
@@ -54,11 +56,15 @@ class PasswordSanitizationIntegrationTest {
     @Autowired
     private UserRepository userRepository;
 
+    @Autowired
+    private DealerRepository dealerRepository;
+
     @MockBean
     private KeycloakUserService keycloakUserService;
 
     private User adminUser;
     private User testUser;
+    private Dealer testDealer;
 
     @BeforeEach
     void setUp() {
@@ -73,6 +79,13 @@ class PasswordSanitizationIntegrationTest {
                 .role(Role.ADMIN)
                 .keycloakUserId("kc-admin-id")
                 .enabled(true)
+                .build());
+
+        testDealer = dealerRepository.save(Dealer.builder()
+                .name("Dealer Password Test")
+                .code("DL-PWD-TEST")
+                .status("ACTIVE")
+                .deleted(false)
                 .build());
 
         testUser = userRepository.save(User.builder()
@@ -93,9 +106,10 @@ class PasswordSanitizationIntegrationTest {
                   "email": "new_trim@example.com",
                   "password": "   Password123!   ",
                   "role": "USER",
+                  "dealerId": %d,
                   "enabled": true
                 }
-                """;
+                """.formatted(testDealer.getId());
 
         mockMvc.perform(post("/api/users")
                         .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_ADMIN")).jwt(j -> j.claim("preferred_username", "admin_pass_test")))
@@ -237,9 +251,10 @@ class PasswordSanitizationIntegrationTest {
                   "email": "mid_space@example.com",
                   "password": "   My Secret 123!   ",
                   "role": "USER",
+                  "dealerId": %d,
                   "enabled": true
                 }
-                """;
+                """.formatted(testDealer.getId());
 
         mockMvc.perform(post("/api/users")
                         .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_ADMIN")).jwt(j -> j.claim("preferred_username", "admin_pass_test")))

@@ -286,7 +286,17 @@ public class SessionMonitoringServiceImpl implements SessionMonitoringService {
     public UserSessionDetailV2Response getUserSessionDetail(Long userId) {
         ScopeContext scope = resolveScope(null);
         User user = verifyUserInScope(userId, scope);
+        return buildSessionDetailForUser(user);
+    }
 
+    @Override
+    @Transactional(readOnly = true)
+    public UserSessionDetailV2Response getMySessionDetail() {
+        User currentUser = currentUserService.getCurrentUser();
+        return buildSessionDetailForUser(currentUser);
+    }
+
+    private UserSessionDetailV2Response buildSessionDetailForUser(User user) {
         List<UserDevice> devices = userDeviceRepository.findByUserIdOrderByStatusAscLastSeenAtDesc(user.getId());
         SessionSnapshot snapshot = keycloakSessionService.getSnapshot();
         UserEvaluation eval = sessionPresenceEvaluator.evaluateUser(user, devices, snapshot);
@@ -325,6 +335,14 @@ public class SessionMonitoringServiceImpl implements SessionMonitoringService {
                 eval.activeSessions(),
                 deviceResponses
         );
+    }
+
+    @Override
+    @Transactional
+    public UserDeviceResponse revokeMyDevice(Long deviceRegistrationId) {
+        User currentUser = currentUserService.getCurrentUser();
+        String actorRole = currentUser.getRole() != null ? currentUser.getRole().name() : "USER";
+        return userDeviceService.revoke(currentUser, deviceRegistrationId, currentUser.getUsername(), actorRole);
     }
 
     @Override

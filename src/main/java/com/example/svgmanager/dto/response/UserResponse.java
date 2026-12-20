@@ -393,6 +393,12 @@ public class UserResponse {
     @Schema(description = "Số máy tối đa đang áp dụng (đã tính mặc định)", example = "1")
     private int effectiveMaxDevices;
 
+    @Schema(description = "Số thiết bị ACTIVE hiện tại của tài khoản", example = "1")
+    private Integer activeDeviceCount;
+
+    @Schema(description = "Đơn vị đo mặc định của người dùng (mm, cm, inch)", example = "mm")
+    private String defaultUnit;
+
     public Integer getMaxDevices() {
         return maxDevices;
     }
@@ -407,6 +413,22 @@ public class UserResponse {
 
     public void setEffectiveMaxDevices(int effectiveMaxDevices) {
         this.effectiveMaxDevices = effectiveMaxDevices;
+    }
+
+    public Integer getActiveDeviceCount() {
+        return activeDeviceCount;
+    }
+
+    public void setActiveDeviceCount(Integer activeDeviceCount) {
+        this.activeDeviceCount = activeDeviceCount;
+    }
+
+    public String getDefaultUnit() {
+        return defaultUnit;
+    }
+
+    public void setDefaultUnit(String defaultUnit) {
+        this.defaultUnit = defaultUnit;
     }
 
     public LocalDate getExpirationDate() {

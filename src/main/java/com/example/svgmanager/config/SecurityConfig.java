@@ -119,7 +119,7 @@ public class SecurityConfig {
                                 "/api/internal/v2/shares/*/download"
                         ).permitAll()
                         // Session monitoring & heartbeat V2 endpoints
-                        .requestMatchers("/api/v2/sessions/heartbeat").authenticated()
+                        .requestMatchers("/api/v2/sessions/heartbeat", "/api/v2/sessions/me", "/api/v2/sessions/me/**").authenticated()
                         .requestMatchers("/api/v2/sessions/**").hasAnyRole("ADMIN", "AGENT")
                         // Cut History V2 endpoints (ADMIN global, AGENT tenant-isolated)
                         .requestMatchers("/api/v2/cut-history/**").hasAnyRole("ADMIN", "AGENT")

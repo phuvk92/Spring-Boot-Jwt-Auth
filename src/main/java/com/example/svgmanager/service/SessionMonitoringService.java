@@ -5,6 +5,7 @@ import com.example.svgmanager.dto.response.HeartbeatResponse;
 import com.example.svgmanager.dto.response.LoginSessionEventResponse;
 import com.example.svgmanager.dto.response.PageResponse;
 import com.example.svgmanager.dto.response.SessionSummaryV2Response;
+import com.example.svgmanager.dto.response.UserDeviceResponse;
 import com.example.svgmanager.dto.response.UserSessionDetailV2Response;
 
 import java.time.LocalDateTime;
@@ -40,6 +41,10 @@ public interface SessionMonitoringService {
     );
 
     UserSessionDetailV2Response getUserSessionDetail(Long userId);
+
+    UserSessionDetailV2Response getMySessionDetail();
+
+    UserDeviceResponse revokeMyDevice(Long deviceRegistrationId);
 
     HeartbeatResponse recordWebHeartbeat(HeartbeatRequest request, String clientIp);
 

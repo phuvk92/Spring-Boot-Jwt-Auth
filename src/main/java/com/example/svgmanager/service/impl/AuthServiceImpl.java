@@ -543,6 +543,11 @@ public class AuthServiceImpl implements AuthService {
             currentUser.setPhone(phone.isEmpty() ? null : phone);
         }
 
+        if (request.getDefaultUnit() != null) {
+            String unit = request.getDefaultUnit().trim();
+            currentUser.setDefaultUnit(unit.isEmpty() ? null : unit);
+        }
+
         if (request.getAvatar() != null) {
             String avatar = request.getAvatar().trim();
             if (avatar.isEmpty()) {

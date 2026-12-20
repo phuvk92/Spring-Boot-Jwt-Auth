@@ -5,6 +5,7 @@ import com.example.svgmanager.dto.response.HeartbeatResponse;
 import com.example.svgmanager.dto.response.LoginSessionEventResponse;
 import com.example.svgmanager.dto.response.PageResponse;
 import com.example.svgmanager.dto.response.SessionSummaryV2Response;
+import com.example.svgmanager.dto.response.UserDeviceResponse;
 import com.example.svgmanager.dto.response.UserSessionDetailV2Response;
 import com.example.svgmanager.service.SessionMonitoringService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -114,6 +115,20 @@ public class SessionMonitoringV2Controller {
     @Operation(summary = "Chi tiết phiên Keycloak và thiết bị của một tài khoản")
     public ResponseEntity<UserSessionDetailV2Response> getUserSessionDetail(@PathVariable Long userId) {
         return ResponseEntity.ok(sessionMonitoringService.getUserSessionDetail(userId));
+    }
+
+    @GetMapping("/api/v2/sessions/me")
+    @PreAuthorize("hasAnyRole('ADMIN', 'AGENT', 'USER')")
+    @Operation(summary = "Chi tiết phiên và danh sách thiết bị đang đăng nhập của chính tài khoản hiện tại")
+    public ResponseEntity<UserSessionDetailV2Response> getMySessionDetail() {
+        return ResponseEntity.ok(sessionMonitoringService.getMySessionDetail());
+    }
+
+    @DeleteMapping("/api/v2/sessions/me/devices/{deviceId}")
+    @PreAuthorize("hasAnyRole('ADMIN', 'AGENT', 'USER')")
+    @Operation(summary = "Tự thu hồi một thiết bị đang đăng nhập của chính tài khoản hiện tại")
+    public ResponseEntity<UserDeviceResponse> revokeMyDevice(@PathVariable Long deviceId) {
+        return ResponseEntity.ok(sessionMonitoringService.revokeMyDevice(deviceId));
     }
 
     private static LocalDateTime parseUtcDateTime(String raw) {

@@ -1,0 +1,709 @@
+package com.example.svgmanager.service.impl;
+
+import com.example.svgmanager.dto.response.DealerCutQuotaResponse;
+import com.example.svgmanager.dto.response.DealerPackageResponse;
+import com.example.svgmanager.dto.response.DealerPlanV2Response;
+import com.example.svgmanager.dto.response.DealerPortalOverviewV2Response;
+import com.example.svgmanager.dto.response.DealerPortalOverviewV2Response.DailyOutputPoint;
+import com.example.svgmanager.dto.response.DealerPortalOverviewV2Response.DealerInfo;
+import com.example.svgmanager.dto.response.DealerPortalOverviewV2Response.KpiSummary;
+import com.example.svgmanager.dto.response.DealerPortalOverviewV2Response.LicenseInfo;
+import com.example.svgmanager.dto.response.DealerPortalOverviewV2Response.OverviewAlert;
+import com.example.svgmanager.dto.response.DealerPortalOverviewV2Response.WorkerOutputStat;
+import com.example.svgmanager.dto.response.DealerPortalReportV2Response;
+import com.example.svgmanager.dto.response.DealerPortalReportV2Response.TopVehicleStat;
+import com.example.svgmanager.entity.CutJob;
+import com.example.svgmanager.entity.CutOutcome;
+import com.example.svgmanager.entity.Dealer;
+import com.example.svgmanager.entity.DealerPackageHistory;
+import com.example.svgmanager.entity.DeviceStatus;
+import com.example.svgmanager.entity.Role;
+import com.example.svgmanager.entity.User;
+import com.example.svgmanager.entity.UserDevice;
+import com.example.svgmanager.exception.ErrorCodes;
+import com.example.svgmanager.exception.ForbiddenException;
+import com.example.svgmanager.repository.CutJobRepository;
+import com.example.svgmanager.repository.CutJobSpecification;
+import com.example.svgmanager.repository.DealerCutQuotaRepository;
+import com.example.svgmanager.repository.DealerPackageHistoryRepository;
+import com.example.svgmanager.repository.DealerRepository;
+import com.example.svgmanager.repository.UserDeviceRepository;
+import com.example.svgmanager.repository.UserRepository;
+import com.example.svgmanager.security.CurrentUserService;
+import com.example.svgmanager.service.DealerPortalV2Service;
+import com.example.svgmanager.service.DealerService;
+import com.example.svgmanager.service.KeycloakSessionService;
+import com.example.svgmanager.service.KeycloakSessionService.SessionSnapshot;
+import com.example.svgmanager.service.impl.SessionPresenceEvaluator.UserEvaluation;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
+import java.util.*;
+
+@Service
+public class DealerPortalV2ServiceImpl implements DealerPortalV2Service {
+
+    private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+    private static final DateTimeFormatter MONTH_LABEL = DateTimeFormatter.ofPattern("MM/yyyy");
+
+    private final CurrentUserService currentUserService;
+    private final DealerRepository dealerRepository;
+    private final UserRepository userRepository;
+    private final UserDeviceRepository userDeviceRepository;
+    private final CutJobRepository cutJobRepository;
+    private final DealerCutQuotaRepository dealerCutQuotaRepository;
+    private final DealerPackageHistoryRepository dealerPackageHistoryRepository;
+    private final DealerService dealerService;
+    private final KeycloakSessionService keycloakSessionService;
+    private final SessionPresenceEvaluator sessionPresenceEvaluator;
+    private final int defaultMaxDevices;
+    private final Clock clock;
+
+    public DealerPortalV2ServiceImpl(
+            CurrentUserService currentUserService,
+            DealerRepository dealerRepository,
+            UserRepository userRepository,
+            UserDeviceRepository userDeviceRepository,
+            CutJobRepository cutJobRepository,
+            DealerCutQuotaRepository dealerCutQuotaRepository,
+            DealerPackageHistoryRepository dealerPackageHistoryRepository,
+            DealerService dealerService,
+            KeycloakSessionService keycloakSessionService,
+            SessionPresenceEvaluator sessionPresenceEvaluator,
+            @Value("${app.device.max-per-user:1}") int defaultMaxDevices
+    ) {
+        this.currentUserService = currentUserService;
+        this.dealerRepository = dealerRepository;
+        this.userRepository = userRepository;
+        this.userDeviceRepository = userDeviceRepository;
+        this.cutJobRepository = cutJobRepository;
+        this.dealerCutQuotaRepository = dealerCutQuotaRepository;
+        this.dealerPackageHistoryRepository = dealerPackageHistoryRepository;
+        this.dealerService = dealerService;
+        this.keycloakSessionService = keycloakSessionService;
+        this.sessionPresenceEvaluator = sessionPresenceEvaluator;
+        this.defaultMaxDevices = Math.max(1, defaultMaxDevices);
+        this.clock = Clock.systemUTC();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public DealerPortalOverviewV2Response getOverview() {
+        Dealer dealer = requireAgentDealer();
+        LocalDate today = LocalDate.now(clock.withZone(VN_ZONE));
+        LocalDate yesterday = today.minusDays(1);
+        LocalDate chartStartDate = today.minusDays(13);
+        LocalDate monthStartDate = today.withDayOfMonth(1);
+        LocalDate queryStartDate = chartStartDate.isBefore(monthStartDate) ? chartStartDate : monthStartDate;
+
+        DealerPackageResponse pkg = dealerService.getDealerPackage(dealer.getId());
+        List<User> dealerUsers = userRepository.findAllByDealerIdAndDeletedFalseOrderByCreatedAtDesc(dealer.getId());
+        List<UserDevice> allDealerDevices = userDeviceRepository.findAllNonDeletedUsersDevicesByDealerId(dealer.getId());
+
+        Map<Long, List<UserDevice>> devicesByUser = new HashMap<>();
+        long activatedDevices = 0;
+        for (UserDevice device : allDealerDevices) {
+            if (device.getUser() != null && device.getUser().getId() != null) {
+                devicesByUser.computeIfAbsent(device.getUser().getId(), ignored -> new ArrayList<>()).add(device);
+            }
+            if (device.getStatus() == DeviceStatus.ACTIVE) {
+                activatedDevices++;
+            }
+        }
+
+        int maxTotalDevices = 0;
+        long totalWorkers = 0;
+        long activeWorkers = 0;
+        long onlineWorkers = 0;
+        long expiringSoonWorkers = 0;
+        long expiredWorkers = 0;
+        boolean presenceVerified = false;
+
+        SessionSnapshot snapshot = keycloakSessionService != null
+                ? keycloakSessionService.getSnapshot()
+                : SessionSnapshot.unverified(LocalDateTime.now(ZoneOffset.UTC));
+        presenceVerified = snapshot.verified();
+
+        for (User u : dealerUsers) {
+            int maxDev = (u.getMaxDevices() != null && u.getMaxDevices() > 0) ? u.getMaxDevices() : defaultMaxDevices;
+            maxTotalDevices += maxDev;
+            if (u.getRole() == Role.USER) {
+                totalWorkers++;
+                boolean accountExpired = u.isExpired(today);
+                if (u.isEnabled() && !accountExpired) {
+                    activeWorkers++;
+                }
+                if (accountExpired) {
+                    expiredWorkers++;
+                } else if (u.getExpirationDate() != null && !u.getExpirationDate().isAfter(today.plusDays(7))) {
+                    expiringSoonWorkers++;
+                }
+                if (sessionPresenceEvaluator != null) {
+                    UserEvaluation eval = sessionPresenceEvaluator.evaluateUser(
+                            u,
+                            devicesByUser.getOrDefault(u.getId(), Collections.emptyList()),
+                            snapshot
+                    );
+                    if ("ONLINE".equalsIgnoreCase(eval.presenceStatus())) {
+                        onlineWorkers++;
+                    }
+                }
+            }
+        }
+
+        List<CutJob> recentJobs = cutJobRepository.findAll(
+                CutJobSpecification.filter(
+                        dealer.getId(),
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        queryStartDate.atStartOfDay(),
+                        today.plusDays(1).atStartOfDay()
+                ),
+                Sort.by(Sort.Direction.DESC, "cutAt")
+        );
+
+        Map<LocalDate, DailyBucket> dailyBuckets = new LinkedHashMap<>();
+        for (int i = 0; i < 14; i++) {
+            LocalDate d = chartStartDate.plusDays(i);
+            dailyBuckets.put(d, new DailyBucket());
+        }
+
+        long yesterdayJobs = 0;
+        long todayJobs = 0;
+        long total14 = 0;
+        long error14 = 0;
+
+        Map<String, WorkerAccumulator> workerAgg = new HashMap<>();
+        Map<String, User> userByUsername = new HashMap<>();
+        for (User u : dealerUsers) {
+            if (StringUtils.hasText(u.getUsername())) {
+                userByUsername.put(u.getUsername().trim().toLowerCase(Locale.ROOT), u);
+            }
+        }
+
+        for (CutJob job : recentJobs) {
+            LocalDateTime cutAt = job.getCutAt();
+            if (cutAt == null) {
+                continue;
+            }
+            LocalDate jobDate = cutAt.toLocalDate();
+            boolean isError = isErrorOutcome(job.getOutcome());
+
+            if (!jobDate.isBefore(chartStartDate) && !jobDate.isAfter(today)) {
+                total14++;
+                if (isError) {
+                    error14++;
+                }
+                DailyBucket bucket = dailyBuckets.get(jobDate);
+                if (bucket != null) {
+                    bucket.total++;
+                    if (isError) {
+                        bucket.error++;
+                    } else {
+                        bucket.completed++;
+                    }
+                }
+            }
+
+            if (jobDate.equals(yesterday)) {
+                yesterdayJobs++;
+            } else if (jobDate.equals(today)) {
+                todayJobs++;
+            }
+
+            if (!jobDate.isBefore(monthStartDate) && !jobDate.isAfter(today)) {
+                String uname = resolveJobUsername(job);
+                String key = uname.toLowerCase(Locale.ROOT);
+                User linked = job.getUser() != null ? job.getUser() : userByUsername.get(key);
+                WorkerAccumulator acc = workerAgg.computeIfAbsent(
+                        key,
+                        ignored -> new WorkerAccumulator(
+                                linked != null ? linked.getId() : null,
+                                uname,
+                                linked != null && StringUtils.hasText(linked.getFullName()) ? linked.getFullName() : uname
+                        )
+                );
+                acc.total++;
+                if (isError) {
+                    acc.error++;
+                }
+                if (acc.lastCutAt == null || cutAt.isAfter(acc.lastCutAt)) {
+                    acc.lastCutAt = cutAt;
+                }
+            }
+        }
+
+        List<DailyOutputPoint> dailyOutput = new ArrayList<>(14);
+        int maxDailyJobs = 0;
+        for (Map.Entry<LocalDate, DailyBucket> entry : dailyBuckets.entrySet()) {
+            DailyBucket b = entry.getValue();
+            maxDailyJobs = Math.max(maxDailyJobs, (int) b.total);
+            dailyOutput.add(new DailyOutputPoint(
+                    entry.getKey().toString(),
+                    String.valueOf(entry.getKey().getDayOfMonth()),
+                    b.total,
+                    b.completed,
+                    b.error
+            ));
+        }
+
+        Double errorRatePercent = total14 > 0 ? round1(error14 * 100.0 / total14) : null;
+
+        List<WorkerOutputStat> workerStats = workerAgg.values().stream()
+                .sorted(Comparator.comparingLong((WorkerAccumulator a) -> a.total).reversed()
+                        .thenComparing(a -> a.fullName, String.CASE_INSENSITIVE_ORDER))
+                .limit(10)
+                .map(a -> new WorkerOutputStat(
+                        a.userId,
+                        a.username,
+                        a.fullName,
+                        a.total,
+                        a.error,
+                        a.total > 0 ? round1(a.error * 100.0 / a.total) : null,
+                        a.lastCutAt
+                ))
+                .toList();
+
+        Long daysRemaining = computeDaysRemaining(dealer.getPackageExpiryDate(), today);
+        List<OverviewAlert> alerts = buildOverviewAlerts(
+                dealer, pkg, daysRemaining, expiringSoonWorkers, expiredWorkers, error14
+        );
+
+        DealerInfo dealerInfo = new DealerInfo(
+                dealer.getId(),
+                dealer.getCode(),
+                dealer.getName(),
+                dealer.getPlan(),
+                dealer.getStatus(),
+                dealer.getPackageStatus(),
+                dealer.getPackageExpiryDate(),
+                daysRemaining,
+                dealer.isPackageExpired(),
+                StringUtils.hasText(dealer.getLogoStorageKey()),
+                dealer.getLogoVersion() != null ? dealer.getLogoVersion() : 0L
+        );
+
+        LicenseInfo licenseInfo = new LicenseInfo(
+                pkg.getCreatedAccounts() != null ? pkg.getCreatedAccounts() : 0,
+                pkg.getMaxAccounts() != null ? pkg.getMaxAccounts() : 0,
+                pkg.getRemainingAccounts() != null ? pkg.getRemainingAccounts() : 0,
+                pkg.getTotalAllocatedDays() != null ? pkg.getTotalAllocatedDays() : 0,
+                pkg.getUsedAllocatedDays() != null ? pkg.getUsedAllocatedDays() : 0,
+                pkg.getRemainingAllocatedDays() != null ? pkg.getRemainingAllocatedDays() : 0,
+                activatedDevices,
+                maxTotalDevices
+        );
+
+        KpiSummary kpis = new KpiSummary(
+                yesterdayJobs,
+                todayJobs,
+                total14,
+                error14,
+                errorRatePercent,
+                activeWorkers,
+                totalWorkers,
+                onlineWorkers,
+                presenceVerified
+        );
+
+        String chartRangeLabel = "14 ngày gần nhất (" + chartStartDate.format(DateTimeFormatter.ofPattern("dd/MM"))
+                + " – " + today.format(DateTimeFormatter.ofPattern("dd/MM")) + ")";
+        String workerPeriodLabel = "Tháng " + today.format(MONTH_LABEL);
+
+        return new DealerPortalOverviewV2Response(
+                dealerInfo,
+                licenseInfo,
+                kpis,
+                dailyOutput,
+                maxDailyJobs,
+                chartRangeLabel,
+                alerts,
+                workerPeriodLabel,
+                workerStats,
+                LocalDateTime.now(ZoneOffset.UTC)
+        );
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public DealerPortalReportV2Response getReport(String period) {
+        Dealer dealer = requireAgentDealer();
+        LocalDate today = LocalDate.now(clock.withZone(VN_ZONE));
+        String normalizedPeriod = normalizePeriod(period);
+
+        LocalDate fromDate;
+        String periodLabel;
+        switch (normalizedPeriod) {
+            case "WEEK" -> {
+                fromDate = today.minusDays(6);
+                periodLabel = "7 ngày gần nhất (" + fromDate.format(DateTimeFormatter.ofPattern("dd/MM"))
+                        + " – " + today.format(DateTimeFormatter.ofPattern("dd/MM/yyyy")) + ")";
+            }
+            case "QUARTER" -> {
+                int quarterStartMonth = ((today.getMonthValue() - 1) / 3) * 3 + 1;
+                fromDate = LocalDate.of(today.getYear(), quarterStartMonth, 1);
+                int quarterNum = (today.getMonthValue() - 1) / 3 + 1;
+                periodLabel = "Quý " + quarterNum + "/" + today.getYear();
+            }
+            default -> {
+                normalizedPeriod = "MONTH";
+                fromDate = today.withDayOfMonth(1);
+                periodLabel = "Tháng " + today.format(MONTH_LABEL);
+            }
+        }
+
+        List<CutJob> rows = cutJobRepository.findAll(
+                CutJobSpecification.filter(
+                        dealer.getId(),
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        fromDate.atStartOfDay(),
+                        today.plusDays(1).atStartOfDay()
+                ),
+                Sort.by(Sort.Direction.DESC, "cutAt")
+        );
+
+        long totalJobs = rows.size();
+        long completedJobs = 0;
+        long recutJobs = 0;
+        long misalignedJobs = 0;
+        long totalCutsConsumed = 0;
+        BigDecimal totalMeters = BigDecimal.ZERO;
+        boolean hasMeters = false;
+
+        Set<String> uniqueVehicles = new LinkedHashSet<>();
+        Set<String> uniqueWorkers = new LinkedHashSet<>();
+        Map<String, VehicleAccumulator> vehicleCounts = new HashMap<>();
+        Map<String, WorkerAccumulator> workerAgg = new HashMap<>();
+
+        List<User> dealerUsers = userRepository.findAllByDealerIdAndDeletedFalseOrderByCreatedAtDesc(dealer.getId());
+        Map<String, User> userByUsername = new HashMap<>();
+        for (User u : dealerUsers) {
+            if (StringUtils.hasText(u.getUsername())) {
+                userByUsername.put(u.getUsername().trim().toLowerCase(Locale.ROOT), u);
+            }
+        }
+
+        for (CutJob row : rows) {
+            CutOutcome outcome = row.getOutcome() != null ? row.getOutcome() : CutOutcome.COMPLETED;
+            if (outcome == CutOutcome.COMPLETED) {
+                completedJobs++;
+            } else if (outcome == CutOutcome.RECUT) {
+                recutJobs++;
+            } else if (outcome == CutOutcome.MISALIGNED) {
+                misalignedJobs++;
+            }
+
+            totalCutsConsumed += row.getCutsConsumed() != null ? row.getCutsConsumed() : 1;
+            if (row.getFilmUsageMeters() != null) {
+                hasMeters = true;
+                totalMeters = totalMeters.add(row.getFilmUsageMeters());
+            }
+
+            if (StringUtils.hasText(row.getVehicleLabel())) {
+                String cleanLabel = row.getVehicleLabel().trim();
+                String key = cleanLabel.toLowerCase(Locale.ROOT);
+                uniqueVehicles.add(key);
+                VehicleAccumulator vac = vehicleCounts.computeIfAbsent(key, ignored -> new VehicleAccumulator(cleanLabel));
+                vac.count++;
+            }
+
+            String uname = resolveJobUsername(row);
+            String uKey = uname.toLowerCase(Locale.ROOT);
+            uniqueWorkers.add(uKey);
+            User linked = row.getUser() != null ? row.getUser() : userByUsername.get(uKey);
+            WorkerAccumulator acc = workerAgg.computeIfAbsent(
+                    uKey,
+                    ignored -> new WorkerAccumulator(
+                            linked != null ? linked.getId() : null,
+                            uname,
+                            linked != null && StringUtils.hasText(linked.getFullName()) ? linked.getFullName() : uname
+                    )
+            );
+            acc.total++;
+            if (isErrorOutcome(outcome)) {
+                acc.error++;
+            }
+            if (row.getCutAt() != null && (acc.lastCutAt == null || row.getCutAt().isAfter(acc.lastCutAt))) {
+                acc.lastCutAt = row.getCutAt();
+            }
+        }
+
+        long maxVehicleCount = vehicleCounts.values().stream()
+                .mapToLong(v -> v.count)
+                .max()
+                .orElse(0L);
+
+        List<TopVehicleStat> topModels = vehicleCounts.values().stream()
+                .sorted(Comparator.comparingLong((VehicleAccumulator v) -> v.count).reversed()
+                        .thenComparing(v -> v.label, String.CASE_INSENSITIVE_ORDER))
+                .limit(10)
+                .map(v -> new TopVehicleStat(
+                        v.label,
+                        v.count,
+                        maxVehicleCount > 0 ? (int) Math.round(v.count * 100.0 / maxVehicleCount) : 0
+                ))
+                .toList();
+
+        List<WorkerOutputStat> workerBreakdown = workerAgg.values().stream()
+                .sorted(Comparator.comparingLong((WorkerAccumulator a) -> a.total).reversed()
+                        .thenComparing(a -> a.fullName, String.CASE_INSENSITIVE_ORDER))
+                .map(a -> new WorkerOutputStat(
+                        a.userId,
+                        a.username,
+                        a.fullName,
+                        a.total,
+                        a.error,
+                        a.total > 0 ? round1(a.error * 100.0 / a.total) : null,
+                        a.lastCutAt
+                ))
+                .toList();
+
+        long errorJobs = recutJobs + misalignedJobs;
+        Double errorRatePercent = totalJobs > 0 ? round1(errorJobs * 100.0 / totalJobs) : null;
+
+        return new DealerPortalReportV2Response(
+                normalizedPeriod,
+                periodLabel,
+                fromDate,
+                today,
+                totalJobs,
+                completedJobs,
+                recutJobs,
+                misalignedJobs,
+                errorJobs,
+                errorRatePercent,
+                uniqueVehicles.size(),
+                uniqueWorkers.size(),
+                totalCutsConsumed,
+                hasMeters ? totalMeters : null,
+                topModels,
+                workerBreakdown,
+                LocalDateTime.now(ZoneOffset.UTC)
+        );
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public DealerPlanV2Response getPlan() {
+        Dealer dealer = requireAgentDealer();
+        LocalDate today = LocalDate.now(clock.withZone(VN_ZONE));
+        DealerPackageResponse accountPkg = dealerService.getDealerPackage(dealer.getId());
+
+        List<User> dealerUsers = userRepository.findAllByDealerIdAndDeletedFalseOrderByCreatedAtDesc(dealer.getId());
+        int maxTotalDevices = 0;
+        for (User u : dealerUsers) {
+            int maxDev = (u.getMaxDevices() != null && u.getMaxDevices() > 0) ? u.getMaxDevices() : defaultMaxDevices;
+            maxTotalDevices += maxDev;
+        }
+        long activatedDevices = userDeviceRepository.countByStatusAndDealerId(DeviceStatus.ACTIVE, dealer.getId());
+
+        DealerCutQuotaResponse cutQuota = dealerCutQuotaRepository.findByDealerId(dealer.getId())
+                .map(DealerCutQuotaResponse::fromEntity)
+                .orElse(null);
+
+        List<DealerPlanV2Response.PackageHistoryItem> history = dealerPackageHistoryRepository
+                .findByDealerIdOrderByCreatedAtDesc(dealer.getId(), PageRequest.of(0, 15))
+                .getContent()
+                .stream()
+                .map(this::toHistoryItem)
+                .toList();
+
+        return new DealerPlanV2Response(
+                dealer.getId(),
+                dealer.getCode(),
+                dealer.getName(),
+                dealer.getPlan(),
+                dealer.getDueDate(),
+                dealer.getStatus(),
+                accountPkg,
+                activatedDevices,
+                maxTotalDevices,
+                computeDaysRemaining(dealer.getPackageExpiryDate(), today),
+                cutQuota,
+                history
+        );
+    }
+
+    private DealerPlanV2Response.PackageHistoryItem toHistoryItem(DealerPackageHistory h) {
+        return new DealerPlanV2Response.PackageHistoryItem(
+                h.getId(),
+                h.getAction(),
+                h.getChangeDays(),
+                h.getNewMaxAccounts(),
+                h.getNewTotalDays(),
+                h.getNotes(),
+                h.getCreatedBy(),
+                h.getCreatedAt()
+        );
+    }
+
+    private Dealer requireAgentDealer() {
+        if (!currentUserService.isAgent()) {
+            throw new ForbiddenException("Chỉ tài khoản Đại lý (AGENT) mới có quyền truy cập Dealer Portal.", ErrorCodes.FORBIDDEN);
+        }
+        User currentUser = currentUserService.getCurrentUser();
+        if (currentUser.getDealer() != null && !currentUser.getDealer().isDeleted()) {
+            return currentUser.getDealer();
+        }
+        return dealerRepository.findByAgentUserIdAndDeletedFalse(currentUser.getId())
+                .orElseThrow(() -> new ForbiddenException(
+                        "Tài khoản đại lý này chưa được liên kết với đại lý nào.",
+                        ErrorCodes.DEALER_NOT_LINKED
+                ));
+    }
+
+    private static List<OverviewAlert> buildOverviewAlerts(
+            Dealer dealer,
+            DealerPackageResponse pkg,
+            Long daysRemaining,
+            long expiringSoonWorkers,
+            long expiredWorkers,
+            long error14
+    ) {
+        List<OverviewAlert> alerts = new ArrayList<>();
+        int maxAccounts = pkg.getMaxAccounts() != null ? pkg.getMaxAccounts() : 0;
+        int usedAccounts = pkg.getCreatedAccounts() != null ? pkg.getCreatedAccounts() : 0;
+        int remainingAccounts = pkg.getRemainingAccounts() != null ? pkg.getRemainingAccounts() : 0;
+
+        if (dealer.isPackageExpired() || !"ACTIVE".equalsIgnoreCase(dealer.getPackageStatus())) {
+            alerts.add(new OverviewAlert(
+                    "PACKAGE_INACTIVE",
+                    "danger",
+                    "Gói đại lý đang hết hạn hoặc tạm khóa",
+                    "Liên hệ quản trị viên để gia hạn gói trước khi tạo hoặc gia hạn thợ.",
+                    "/dealer/plan"
+            ));
+        } else if (daysRemaining != null && daysRemaining <= 14) {
+            alerts.add(new OverviewAlert(
+                    "PACKAGE_EXPIRING",
+                    "warn",
+                    "Gói đại lý sắp hết hạn (còn " + daysRemaining + " ngày)",
+                    "Hạn dùng đến " + dealer.getPackageExpiryDate(),
+                    "/dealer/plan"
+            ));
+        }
+
+        if (remainingAccounts > 0) {
+            alerts.add(new OverviewAlert(
+                    "UNUSED_SEATS",
+                    "warn",
+                    remainingAccounts + " ghế license chưa dùng",
+                    "Đang cấp " + maxAccounts + ", đang dùng " + usedAccounts,
+                    "/users"
+            ));
+        }
+
+        if (expiredWorkers > 0 || expiringSoonWorkers > 0) {
+            String title = expiredWorkers > 0
+                    ? expiredWorkers + " tài khoản thợ đã hết hạn"
+                    : expiringSoonWorkers + " tài khoản thợ sắp hết hạn trong 7 ngày";
+            String meta = expiringSoonWorkers > 0 && expiredWorkers > 0
+                    ? expiringSoonWorkers + " tài khoản sắp hết hạn · kiểm tra và gia hạn từ quỹ ngày"
+                    : "Kiểm tra thời hạn sử dụng trong mục Thợ của xưởng";
+            alerts.add(new OverviewAlert(
+                    "WORKER_EXPIRY",
+                    expiredWorkers > 0 ? "danger" : "warn",
+                    title,
+                    meta,
+                    "/users"
+            ));
+        }
+
+        if (error14 > 0) {
+            alerts.add(new OverviewAlert(
+                    "CUT_ERRORS",
+                    "info",
+                    error14 + " lệnh cắt lại / lệch dao trong 14 ngày",
+                    "Xem chi tiết từng ca cắt trong Lịch sử cắt",
+                    "/dealer/cut-history"
+            ));
+        }
+
+        return alerts;
+    }
+
+    private static Long computeDaysRemaining(LocalDate expiryDate, LocalDate today) {
+        if (expiryDate == null) {
+            return null;
+        }
+        return ChronoUnit.DAYS.between(today, expiryDate);
+    }
+
+    private static boolean isErrorOutcome(CutOutcome outcome) {
+        return outcome == CutOutcome.RECUT || outcome == CutOutcome.MISALIGNED;
+    }
+
+    private static String resolveJobUsername(CutJob job) {
+        if (StringUtils.hasText(job.getUsername())) {
+            return job.getUsername().trim();
+        }
+        if (job.getUser() != null && StringUtils.hasText(job.getUser().getUsername())) {
+            return job.getUser().getUsername().trim();
+        }
+        return "unknown";
+    }
+
+    private static String normalizePeriod(String period) {
+        if (!StringUtils.hasText(period)) {
+            return "MONTH";
+        }
+        String p = period.trim().toUpperCase(Locale.ROOT);
+        if ("WEEK".equals(p) || "MONTH".equals(p) || "QUARTER".equals(p)) {
+            return p;
+        }
+        return "MONTH";
+    }
+
+    private static double round1(double value) {
+        return Math.round(value * 10.0) / 10.0;
+    }
+
+    private static class DailyBucket {
+        long total = 0;
+        long completed = 0;
+        long error = 0;
+    }
+
+    private static class VehicleAccumulator {
+        final String label;
+        long count = 0;
+
+        VehicleAccumulator(String label) {
+            this.label = label;
+        }
+    }
+
+    private static class WorkerAccumulator {
+        final Long userId;
+        final String username;
+        final String fullName;
+        long total = 0;
+        long error = 0;
+        LocalDateTime lastCutAt;
+
+        WorkerAccumulator(Long userId, String username, String fullName) {
+            this.userId = userId;
+            this.username = username;
+            this.fullName = fullName;
+        }
+    }
+}

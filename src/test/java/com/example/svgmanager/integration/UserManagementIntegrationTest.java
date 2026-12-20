@@ -233,15 +233,24 @@ class UserManagementIntegrationTest {
     }
 
     @Test
-    @DisplayName("Agent không có quyền reset password -> 403 Forbidden")
-    void agent_ResetPassword_Forbidden() throws Exception {
+    @DisplayName("Agent được phép reset password cho thợ trong đại lý mình, nhưng bị chặn với user ngoài đại lý")
+    void agent_ResetPassword_ScopedToOwnDealer() throws Exception {
         ResetPasswordRequest request = new ResetPasswordRequest("NewSecurePass123!@#");
 
         mockMvc.perform(post("/api/users/" + targetUser.getId() + "/reset-password")
                         .with(jwtAgent())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.userId").value(targetUser.getId()));
+
+        verify(keycloakUserService).resetPassword("kc-target-user-uuid", "NewSecurePass123!@#");
+
+        mockMvc.perform(post("/api/users/" + anotherUser.getId() + "/reset-password")
+                        .with(jwtAgent())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isNotFound());
     }
 
     @Test
