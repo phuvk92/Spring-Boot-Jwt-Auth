@@ -3,6 +3,9 @@ package com.example.svgmanager.controller.v2;
 import com.example.svgmanager.dto.response.DealerPlanV2Response;
 import com.example.svgmanager.dto.response.DealerPortalOverviewV2Response;
 import com.example.svgmanager.dto.response.DealerPortalReportV2Response;
+import com.example.svgmanager.dto.response.DealerPortalWorkersV2Response;
+import com.example.svgmanager.dto.response.PageResponse;
+import com.example.svgmanager.dto.response.SystemDeviceResponse;
 import com.example.svgmanager.service.DealerPortalV2Service;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -19,7 +22,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v2/dealer-portal")
 @PreAuthorize("hasRole('AGENT')")
 @SecurityRequirement(name = "bearerAuth")
-@Tag(name = "Dealer Portal V2", description = "API V2 phục vụ Tổng quan, Báo cáo và Gói cước của Dealer Portal (AGENT tenant-isolated)")
+@Tag(name = "Dealer Portal V2", description = "API V2 phục vụ Tổng quan, Báo cáo, Thợ của xưởng và Gói cước của Dealer Portal (AGENT tenant-isolated)")
 public class DealerPortalV2Controller {
 
     private final DealerPortalV2Service dealerPortalV2Service;
@@ -46,5 +49,37 @@ public class DealerPortalV2Controller {
     @Operation(summary = "Lấy thông tin gói cước, thiết bị, quỹ ngày và quỹ lượt cắt của đại lý")
     public ResponseEntity<DealerPlanV2Response> getPlan() {
         return ResponseEntity.ok(dealerPortalV2Service.getPlan());
+    }
+
+    @GetMapping("/workers")
+    @Operation(
+            summary = "Danh sách Thợ của xưởng và thống kê tổng hợp (chỉ role USER thuộc đại lý đang đăng nhập)",
+            description = "Lọc bắt buộc theo đại lý của AGENT đang đăng nhập và role = USER ngay tại Backend trước khi tìm kiếm, lọc trạng thái, sắp xếp và phân trang."
+    )
+    public ResponseEntity<DealerPortalWorkersV2Response> getWorkers(
+            @RequestParam(required = false) @Parameter(description = "Tìm kiếm theo tên đăng nhập, họ tên, email hoặc số điện thoại") String search,
+            @RequestParam(required = false, defaultValue = "ALL") @Parameter(description = "ALL | ACTIVE | EXPIRING_SOON | EXPIRED | LOCKED") String status,
+            @RequestParam(required = false) Boolean enabled,
+            @RequestParam(required = false) String expirationStatus,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(defaultValue = "createdAt") String sortBy,
+            @RequestParam(defaultValue = "DESC") String sortDirection
+    ) {
+        return ResponseEntity.ok(dealerPortalV2Service.getWorkers(
+                search, status, enabled, expirationStatus, page, size, sortBy, sortDirection));
+    }
+
+    @GetMapping("/devices")
+    @Operation(
+            summary = "Danh sách thiết bị của thợ trong xưởng (chỉ role USER thuộc đại lý đang đăng nhập)",
+            description = "Phục vụ drawer Thu hồi phiên & Thiết bị trong xưởng, không bao gồm tài khoản AGENT hay ADMIN."
+    )
+    public ResponseEntity<PageResponse<SystemDeviceResponse>> getWorkshopDevices(
+            @RequestParam(defaultValue = "ACTIVE") @Parameter(description = "ACTIVE | REVOKED | ALL") String status,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "100") int size
+    ) {
+        return ResponseEntity.ok(dealerPortalV2Service.getWorkshopDevices(status, page, size));
     }
 }

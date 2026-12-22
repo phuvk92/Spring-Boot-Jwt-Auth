@@ -4,6 +4,7 @@ import com.example.svgmanager.dto.response.DeviceStatsResponse;
 import com.example.svgmanager.dto.response.PageResponse;
 import com.example.svgmanager.dto.response.SystemDeviceResponse;
 import com.example.svgmanager.entity.DeviceStatus;
+import com.example.svgmanager.entity.Role;
 import com.example.svgmanager.entity.User;
 import com.example.svgmanager.entity.UserDevice;
 import com.example.svgmanager.exception.ForbiddenException;
@@ -76,6 +77,7 @@ public class DeviceManagementServiceImpl implements DeviceManagementService {
     public PageResponse<SystemDeviceResponse> getDevices(
             String q,
             Long dealerId,
+            Role userRole,
             String status,
             String presenceStatus,
             String sessionStatus,
@@ -137,6 +139,10 @@ public class DeviceManagementServiceImpl implements DeviceManagementService {
 
             if (scopedDealerId != null) {
                 predicates.add(cb.equal(userJoin.get("dealer").get("id"), scopedDealerId));
+            }
+
+            if (userRole != null) {
+                predicates.add(cb.equal(userJoin.get("role"), userRole));
             }
 
             if (cleanQ != null) {

@@ -545,13 +545,14 @@ public class UserServiceImpl implements UserService {
             assignedRole = Role.USER;
             assignedAgent = currentUser;
 
-            if (currentUser.getDealer() != null) {
-                if (request.getDealerId() != null && !request.getDealerId().equals(currentUser.getDealer().getId())) {
+            Long agentDealerId = resolveAgentDealerId(currentUser);
+            if (agentDealerId != null) {
+                if (request.getDealerId() != null && !request.getDealerId().equals(agentDealerId)) {
                     throw new ForbiddenException("Đại lý không được phép thêm người dùng thuộc đại lý khác");
                 }
 
                 // Pessimistic write lock dealer for quota validation and atomic deduction
-                targetDealer = dealerRepository.findByIdForUpdate(currentUser.getDealer().getId())
+                targetDealer = dealerRepository.findByIdForUpdate(agentDealerId)
                         .orElseThrow(() -> new BadRequestException("Đại lý không tồn tại"));
 
                 // Package validations

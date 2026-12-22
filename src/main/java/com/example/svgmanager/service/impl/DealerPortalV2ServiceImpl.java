@@ -12,6 +12,11 @@ import com.example.svgmanager.dto.response.DealerPortalOverviewV2Response.Overvi
 import com.example.svgmanager.dto.response.DealerPortalOverviewV2Response.WorkerOutputStat;
 import com.example.svgmanager.dto.response.DealerPortalReportV2Response;
 import com.example.svgmanager.dto.response.DealerPortalReportV2Response.TopVehicleStat;
+import com.example.svgmanager.dto.response.DealerPortalWorkersV2Response;
+import com.example.svgmanager.dto.response.DealerPortalWorkersV2Response.WorkerSummary;
+import com.example.svgmanager.dto.response.PageResponse;
+import com.example.svgmanager.dto.response.SystemDeviceResponse;
+import com.example.svgmanager.dto.response.UserResponse;
 import com.example.svgmanager.entity.CutJob;
 import com.example.svgmanager.entity.CutOutcome;
 import com.example.svgmanager.entity.Dealer;
@@ -22,6 +27,7 @@ import com.example.svgmanager.entity.User;
 import com.example.svgmanager.entity.UserDevice;
 import com.example.svgmanager.exception.ErrorCodes;
 import com.example.svgmanager.exception.ForbiddenException;
+import com.example.svgmanager.mapper.UserMapper;
 import com.example.svgmanager.repository.CutJobRepository;
 import com.example.svgmanager.repository.CutJobSpecification;
 import com.example.svgmanager.repository.DealerCutQuotaRepository;
@@ -32,12 +38,17 @@ import com.example.svgmanager.repository.UserRepository;
 import com.example.svgmanager.security.CurrentUserService;
 import com.example.svgmanager.service.DealerPortalV2Service;
 import com.example.svgmanager.service.DealerService;
+import com.example.svgmanager.service.DeviceManagementService;
 import com.example.svgmanager.service.KeycloakSessionService;
 import com.example.svgmanager.service.KeycloakSessionService.SessionSnapshot;
 import com.example.svgmanager.service.impl.SessionPresenceEvaluator.UserEvaluation;
+import jakarta.persistence.criteria.Predicate;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -51,12 +62,16 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
+import java.util.stream.Collectors;
 
 @Service
 public class DealerPortalV2ServiceImpl implements DealerPortalV2Service {
 
     private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final DateTimeFormatter MONTH_LABEL = DateTimeFormatter.ofPattern("MM/yyyy");
+    private static final Set<String> ALLOWED_WORKER_SORT_FIELDS = Set.of(
+            "createdAt", "username", "fullName", "email", "expirationDate", "lastLoginAt", "enabled", "allocatedDays", "id"
+    );
 
     private final CurrentUserService currentUserService;
     private final DealerRepository dealerRepository;
@@ -66,6 +81,8 @@ public class DealerPortalV2ServiceImpl implements DealerPortalV2Service {
     private final DealerCutQuotaRepository dealerCutQuotaRepository;
     private final DealerPackageHistoryRepository dealerPackageHistoryRepository;
     private final DealerService dealerService;
+    private final DeviceManagementService deviceManagementService;
+    private final UserMapper userMapper;
     private final KeycloakSessionService keycloakSessionService;
     private final SessionPresenceEvaluator sessionPresenceEvaluator;
     private final int defaultMaxDevices;
@@ -80,6 +97,8 @@ public class DealerPortalV2ServiceImpl implements DealerPortalV2Service {
             DealerCutQuotaRepository dealerCutQuotaRepository,
             DealerPackageHistoryRepository dealerPackageHistoryRepository,
             DealerService dealerService,
+            DeviceManagementService deviceManagementService,
+            UserMapper userMapper,
             KeycloakSessionService keycloakSessionService,
             SessionPresenceEvaluator sessionPresenceEvaluator,
             @Value("${app.device.max-per-user:1}") int defaultMaxDevices
@@ -92,6 +111,8 @@ public class DealerPortalV2ServiceImpl implements DealerPortalV2Service {
         this.dealerCutQuotaRepository = dealerCutQuotaRepository;
         this.dealerPackageHistoryRepository = dealerPackageHistoryRepository;
         this.dealerService = dealerService;
+        this.deviceManagementService = deviceManagementService;
+        this.userMapper = userMapper;
         this.keycloakSessionService = keycloakSessionService;
         this.sessionPresenceEvaluator = sessionPresenceEvaluator;
         this.defaultMaxDevices = Math.max(1, defaultMaxDevices);
@@ -137,9 +158,9 @@ public class DealerPortalV2ServiceImpl implements DealerPortalV2Service {
         presenceVerified = snapshot.verified();
 
         for (User u : dealerUsers) {
-            int maxDev = (u.getMaxDevices() != null && u.getMaxDevices() > 0) ? u.getMaxDevices() : defaultMaxDevices;
-            maxTotalDevices += maxDev;
             if (u.getRole() == Role.USER) {
+                int maxDev = (u.getMaxDevices() != null && u.getMaxDevices() > 0) ? u.getMaxDevices() : defaultMaxDevices;
+                maxTotalDevices += maxDev;
                 totalWorkers++;
                 boolean accountExpired = u.isExpired(today);
                 if (u.isEnabled() && !accountExpired) {
@@ -508,7 +529,7 @@ public class DealerPortalV2ServiceImpl implements DealerPortalV2Service {
         LocalDate today = LocalDate.now(clock.withZone(VN_ZONE));
         DealerPackageResponse accountPkg = dealerService.getDealerPackage(dealer.getId());
 
-        List<User> dealerUsers = userRepository.findAllByDealerIdAndDeletedFalseOrderByCreatedAtDesc(dealer.getId());
+        List<User> dealerUsers = userRepository.findAllByDealerIdAndRoleAndDeletedFalseOrderByCreatedAtDesc(dealer.getId(), Role.USER);
         int maxTotalDevices = 0;
         for (User u : dealerUsers) {
             int maxDev = (u.getMaxDevices() != null && u.getMaxDevices() > 0) ? u.getMaxDevices() : defaultMaxDevices;
@@ -541,6 +562,199 @@ public class DealerPortalV2ServiceImpl implements DealerPortalV2Service {
                 cutQuota,
                 history
         );
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public DealerPortalWorkersV2Response getWorkers(
+            String search,
+            String status,
+            Boolean enabled,
+            String expirationStatus,
+            int page,
+            int size,
+            String sortBy,
+            String sortDirection
+    ) {
+        Dealer dealer = requireAgentDealer();
+        LocalDate today = LocalDate.now(clock.withZone(VN_ZONE));
+        LocalDate soonThreshold = today.plusDays(7);
+
+        // Thống kê tổng hợp chỉ tính trên các tài khoản Role.USER thuộc đại lý đang đăng nhập
+        List<User> allDealerWorkers = userRepository.findAllByDealerIdAndRoleAndDeletedFalseOrderByCreatedAtDesc(
+                dealer.getId(), Role.USER
+        );
+        long totalWorkers = allDealerWorkers.size();
+        long activeWorkers = 0;
+        long expiredWorkers = 0;
+        long expiringSoonWorkers = 0;
+        long lockedWorkers = 0;
+
+        for (User worker : allDealerWorkers) {
+            boolean accountExpired = worker.isExpired(today);
+            if (!worker.isEnabled()) {
+                lockedWorkers++;
+            }
+            if (worker.isEnabled() && !accountExpired) {
+                activeWorkers++;
+            }
+            if (accountExpired) {
+                expiredWorkers++;
+            } else if (worker.getExpirationDate() != null && !worker.getExpirationDate().isAfter(soonThreshold)) {
+                expiringSoonWorkers++;
+            }
+        }
+
+        DealerPackageResponse pkg = dealerService.getDealerPackage(dealer.getId());
+        WorkerSummary summary = new WorkerSummary(
+                totalWorkers,
+                activeWorkers,
+                expiredWorkers,
+                expiringSoonWorkers,
+                lockedWorkers,
+                pkg.getCreatedAccounts() != null ? pkg.getCreatedAccounts() : (int) totalWorkers,
+                pkg.getMaxAccounts() != null ? pkg.getMaxAccounts() : 0,
+                pkg.getRemainingAccounts() != null ? pkg.getRemainingAccounts() : 0
+        );
+
+        String normalizedStatus = StringUtils.hasText(status) ? status.trim().toUpperCase(Locale.ROOT) : "ALL";
+        String cleanSearch = StringUtils.hasText(search) ? search.trim().toLowerCase(Locale.ROOT) : null;
+
+        // Lọc bắt buộc theo đại lý và Role.USER ngay tại tầng Specification trước tìm kiếm, sắp xếp và phân trang
+        Specification<User> spec = (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            predicates.add(cb.or(cb.isNull(root.get("deleted")), cb.isFalse(root.get("deleted"))));
+            predicates.add(cb.equal(root.get("dealer").get("id"), dealer.getId()));
+            predicates.add(cb.equal(root.get("role"), Role.USER));
+
+            if (cleanSearch != null) {
+                String pattern = "%" + cleanSearch + "%";
+                predicates.add(cb.or(
+                        cb.like(cb.lower(root.get("username")), pattern),
+                        cb.like(cb.lower(root.get("fullName")), pattern),
+                        cb.like(cb.lower(root.get("email")), pattern),
+                        cb.like(cb.lower(root.get("phone")), pattern)
+                ));
+            }
+
+            switch (normalizedStatus) {
+                case "ACTIVE" -> {
+                    predicates.add(cb.isTrue(root.get("enabled")));
+                    predicates.add(cb.or(
+                            cb.isNull(root.get("expirationDate")),
+                            cb.greaterThanOrEqualTo(root.get("expirationDate"), today)
+                    ));
+                }
+                case "EXPIRED" -> predicates.add(cb.and(
+                        cb.isNotNull(root.get("expirationDate")),
+                        cb.lessThan(root.get("expirationDate"), today)
+                ));
+                case "EXPIRING_SOON" -> predicates.add(cb.and(
+                        cb.isTrue(root.get("enabled")),
+                        cb.isNotNull(root.get("expirationDate")),
+                        cb.greaterThanOrEqualTo(root.get("expirationDate"), today),
+                        cb.lessThanOrEqualTo(root.get("expirationDate"), soonThreshold)
+                ));
+                case "LOCKED" -> predicates.add(cb.isFalse(root.get("enabled")));
+                default -> {
+                    if (enabled != null) {
+                        predicates.add(cb.equal(root.get("enabled"), enabled));
+                    }
+                    if (StringUtils.hasText(expirationStatus)) {
+                        switch (expirationStatus.trim().toUpperCase(Locale.ROOT)) {
+                            case "EXPIRED" -> predicates.add(cb.and(
+                                    cb.isNotNull(root.get("expirationDate")),
+                                    cb.lessThan(root.get("expirationDate"), today)
+                            ));
+                            case "VALID", "ACTIVE", "NOT_EXPIRED" -> predicates.add(cb.or(
+                                    cb.isNull(root.get("expirationDate")),
+                                    cb.greaterThanOrEqualTo(root.get("expirationDate"), today)
+                            ));
+                            case "NO_EXPIRATION" -> predicates.add(cb.isNull(root.get("expirationDate")));
+                            default -> {
+                            }
+                        }
+                    }
+                }
+            }
+
+            return cb.and(predicates.toArray(new Predicate[0]));
+        };
+
+        String validSortBy = (StringUtils.hasText(sortBy) && ALLOWED_WORKER_SORT_FIELDS.contains(sortBy.trim()))
+                ? sortBy.trim()
+                : "createdAt";
+        Sort.Direction direction = "ASC".equalsIgnoreCase(sortDirection) ? Sort.Direction.ASC : Sort.Direction.DESC;
+        Sort sort = Sort.by(direction, validSortBy).and(Sort.by(Sort.Direction.DESC, "id"));
+
+        int safePage = Math.max(0, page);
+        int safeSize = Math.min(100, Math.max(1, size));
+        Pageable pageable = PageRequest.of(safePage, safeSize, sort);
+
+        Page<User> workersPage = userRepository.findAll(spec, pageable);
+
+        Map<Long, List<UserDevice>> devicesByUser = userDeviceRepository.findAllNonDeletedUsersDevicesByDealerId(dealer.getId())
+                .stream()
+                .filter(d -> d.getUser() != null && d.getUser().getId() != null)
+                .collect(Collectors.groupingBy(d -> d.getUser().getId()));
+
+        SessionSnapshot snapshot = keycloakSessionService != null
+                ? keycloakSessionService.getSnapshot()
+                : SessionSnapshot.unverified(LocalDateTime.now(ZoneOffset.UTC));
+
+        Page<UserResponse> mappedPage = workersPage.map(w -> enrichWorkerResponse(
+                w,
+                devicesByUser.getOrDefault(w.getId(), Collections.emptyList()),
+                snapshot
+        ));
+
+        return new DealerPortalWorkersV2Response(
+                summary,
+                PageResponse.of(mappedPage),
+                LocalDateTime.now(ZoneOffset.UTC)
+        );
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResponse<SystemDeviceResponse> getWorkshopDevices(String status, int page, int size) {
+        Dealer dealer = requireAgentDealer();
+        return deviceManagementService.getDevices(
+                null,
+                dealer.getId(),
+                Role.USER,
+                status,
+                null,
+                null,
+                page,
+                size,
+                "lastSeenAt",
+                "desc"
+        );
+    }
+
+    private UserResponse enrichWorkerResponse(User user, List<UserDevice> devices, SessionSnapshot snapshot) {
+        UserResponse response = userMapper.toUserResponse(user);
+        if (response != null) {
+            if (devices != null) {
+                int activeCount = (int) devices.stream()
+                        .filter(d -> d != null && d.getStatus() == DeviceStatus.ACTIVE)
+                        .count();
+                response.setActiveDeviceCount(activeCount);
+            }
+            if (sessionPresenceEvaluator != null) {
+                UserEvaluation eval = sessionPresenceEvaluator.evaluateUser(user, devices, snapshot);
+                response.setSessionStatus(eval.sessionStatus());
+                response.setPresenceStatus(eval.presenceStatus());
+                response.setActiveSessionCount(eval.activeSessionCount());
+                response.setSessionStartedAt(eval.sessionStartedAt());
+                response.setSessionLastAccessAt(eval.sessionLastAccessAt());
+                response.setClientTypes(eval.clientTypes());
+                response.setSessionCheckedAt(eval.checkedAt());
+                response.setSessionVerified(eval.sessionVerified());
+            }
+        }
+        return response;
     }
 
     private DealerPlanV2Response.PackageHistoryItem toHistoryItem(DealerPackageHistory h) {

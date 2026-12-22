@@ -332,4 +332,121 @@ class DealerPortalV2IntegrationTest {
                 .andExpect(jsonPath("$.username").value("tho_sg_01"))
                 .andExpect(jsonPath("$.devices[0].deviceName").value("PC Xưởng 1"));
     }
+
+    @Test
+    @DisplayName("Workshop Workers V2 chỉ trả tài khoản USER thuộc đại lý, loại bỏ AGENT/ADMIN/đại lý khác và tính summary chính xác trước phân trang")
+    void workshopWorkersV2_ExcludesAgentAndIsolatesByDealer() throws Exception {
+        // Thêm thêm thợ hết hạn, thợ sắp hết hạn và thợ bị khoá vào dealerA để kiểm thử summary + filter + pagination
+        User workerExpiringSoon = userRepository.save(User.builder()
+                .keycloakUserId("kc-dp-worker-soon")
+                .username("tho_sg_02")
+                .email("tho_sg_02@pcut.vn")
+                .fullName("Lê Sắp Hết Hạn")
+                .role(Role.USER)
+                .dealer(dealerA)
+                .agent(agentA)
+                .allocatedDays(30)
+                .expirationDate(LocalDate.now().plusDays(3))
+                .enabled(true)
+                .deleted(false)
+                .build());
+
+        User workerExpired = userRepository.save(User.builder()
+                .keycloakUserId("kc-dp-worker-exp")
+                .username("tho_sg_03")
+                .email("tho_sg_03@pcut.vn")
+                .fullName("Phạm Hết Hạn")
+                .role(Role.USER)
+                .dealer(dealerA)
+                .agent(agentA)
+                .allocatedDays(30)
+                .expirationDate(LocalDate.now().minusDays(2))
+                .enabled(true)
+                .deleted(false)
+                .build());
+
+        User workerLocked = userRepository.save(User.builder()
+                .keycloakUserId("kc-dp-worker-locked")
+                .username("tho_sg_04")
+                .email("tho_sg_04@pcut.vn")
+                .fullName("Võ Đã Khoá")
+                .role(Role.USER)
+                .dealer(dealerA)
+                .agent(agentA)
+                .allocatedDays(90)
+                .expirationDate(LocalDate.now().plusDays(60))
+                .enabled(false)
+                .deleted(false)
+                .build());
+
+        // Gắn thêm một thiết bị ACTIVE giả định trên agentA để kiểm chứng /api/v2/dealer-portal/devices cũng loại AGENT
+        userDeviceRepository.save(UserDevice.register(
+                agentA, "dev-agent-sg", "Laptop Quản Lý", "macOS", "10.1.1.1", "sess-agent-1", LocalDateTime.now()));
+
+        // 1) Danh sách Thợ của xưởng: 4 USER thuộc dealerA, tuyệt đối không có agent_sg và tho_hn_01
+        mockMvc.perform(get("/api/v2/dealer-portal/workers")
+                        .param("page", "0")
+                        .param("size", "2")
+                        .with(jwtFor(agentA, "AGENT")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.summary.totalWorkers").value(4))
+                .andExpect(jsonPath("$.summary.activeWorkers").value(2))
+                .andExpect(jsonPath("$.summary.expiringSoonWorkers").value(1))
+                .andExpect(jsonPath("$.summary.expiredWorkers").value(1))
+                .andExpect(jsonPath("$.summary.lockedWorkers").value(1))
+                .andExpect(jsonPath("$.workers.totalElements").value(4))
+                .andExpect(jsonPath("$.workers.totalPages").value(2))
+                .andExpect(jsonPath("$.workers.content", hasSize(2)))
+                .andExpect(jsonPath("$.workers.content[*].role", everyItem(is("USER"))))
+                .andExpect(jsonPath("$.workers.content[*].username", not(hasItem("agent_sg"))))
+                .andExpect(jsonPath("$.workers.content[*].username", not(hasItem("tho_hn_01"))));
+
+        // 2) Tìm kiếm theo tên tài khoản AGENT phải trả về 0 bản ghi dù tổng summary vẫn là 4
+        mockMvc.perform(get("/api/v2/dealer-portal/workers")
+                        .param("search", "agent_sg")
+                        .with(jwtFor(agentA, "AGENT")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.summary.totalWorkers").value(4))
+                .andExpect(jsonPath("$.workers.totalElements").value(0))
+                .andExpect(jsonPath("$.workers.content", hasSize(0)));
+
+        // 3) Lọc trạng thái EXPIRING_SOON, EXPIRED, LOCKED
+        mockMvc.perform(get("/api/v2/dealer-portal/workers")
+                        .param("status", "EXPIRING_SOON")
+                        .with(jwtFor(agentA, "AGENT")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.workers.totalElements").value(1))
+                .andExpect(jsonPath("$.workers.content[0].username").value(workerExpiringSoon.getUsername()));
+
+        mockMvc.perform(get("/api/v2/dealer-portal/workers")
+                        .param("status", "EXPIRED")
+                        .with(jwtFor(agentA, "AGENT")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.workers.totalElements").value(1))
+                .andExpect(jsonPath("$.workers.content[0].username").value(workerExpired.getUsername()));
+
+        mockMvc.perform(get("/api/v2/dealer-portal/workers")
+                        .param("status", "LOCKED")
+                        .with(jwtFor(agentA, "AGENT")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.workers.totalElements").value(1))
+                .andExpect(jsonPath("$.workers.content[0].username").value(workerLocked.getUsername()));
+
+        // 4) Workshop Devices V2 chỉ trả thiết bị của USER thuộc dealerA, loại bỏ thiết bị của agentA
+        mockMvc.perform(get("/api/v2/dealer-portal/devices")
+                        .param("status", "ACTIVE")
+                        .with(jwtFor(agentA, "AGENT")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].username").value("tho_sg_01"));
+
+        // 5) AGENT chưa liên kết đại lý bị chặn 403 DEALER_NOT_LINKED
+        mockMvc.perform(get("/api/v2/dealer-portal/workers").with(jwtFor(agentUnlinked, "AGENT")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("DEALER_NOT_LINKED"));
+
+        // 6) USER và ADMIN không được gọi endpoint Dealer Portal
+        mockMvc.perform(get("/api/v2/dealer-portal/workers").with(jwtFor(workerA, "USER")))
+                .andExpect(status().isForbidden());
+    }
 }
