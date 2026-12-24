@@ -122,6 +122,7 @@ public class CutHistoryV2ServiceImpl implements CutHistoryV2Service {
 
         Set<String> vehicles = new LinkedHashSet<>();
         Set<String> workers = new LinkedHashSet<>();
+        java.util.Map<String, String> workerFullNames = new java.util.LinkedHashMap<>();
 
         for (CutJob row : rows) {
             CutOutcome o = row.getOutcome() != null ? row.getOutcome() : CutOutcome.COMPLETED;
@@ -147,7 +148,12 @@ public class CutHistoryV2ServiceImpl implements CutHistoryV2Service {
                 workerName = row.getUser().getUsername();
             }
             if (StringUtils.hasText(workerName)) {
-                workers.add(workerName.trim());
+                String cleanUname = workerName.trim();
+                workers.add(cleanUname);
+                String fullName = row.getUser() != null && StringUtils.hasText(row.getUser().getFullName())
+                        ? row.getUser().getFullName().trim()
+                        : null;
+                workerFullNames.putIfAbsent(cleanUname, fullName != null ? fullName : cleanUname);
             }
 
             totalCutsConsumed += row.getCutsConsumed() != null ? row.getCutsConsumed() : 1;
@@ -159,8 +165,11 @@ public class CutHistoryV2ServiceImpl implements CutHistoryV2Service {
                 : null;
 
         List<String> sortedWorkers = workers.stream().sorted(String.CASE_INSENSITIVE_ORDER).toList();
+        List<CutHistoryStatsV2Response.WorkerOption> workerOptions = sortedWorkers.stream()
+                .map(u -> new CutHistoryStatsV2Response.WorkerOption(u, workerFullNames.getOrDefault(u, u)))
+                .toList();
 
-        return new CutHistoryStatsV2Response(
+        CutHistoryStatsV2Response statsResponse = new CutHistoryStatsV2Response(
                 totalJobs,
                 completedJobs,
                 recutJobs,
@@ -173,6 +182,8 @@ public class CutHistoryV2ServiceImpl implements CutHistoryV2Service {
                 totalCutsConsumed,
                 sortedWorkers
         );
+        statsResponse.setWorkerOptions(workerOptions);
+        return statsResponse;
     }
 
     @Override

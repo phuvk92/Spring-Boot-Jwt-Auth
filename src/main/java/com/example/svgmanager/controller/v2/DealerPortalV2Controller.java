@@ -1,6 +1,7 @@
 package com.example.svgmanager.controller.v2;
 
 import com.example.svgmanager.dto.response.DealerPlanV2Response;
+import com.example.svgmanager.dto.response.DealerPortalLibraryV2Response;
 import com.example.svgmanager.dto.response.DealerPortalOverviewV2Response;
 import com.example.svgmanager.dto.response.DealerPortalReportV2Response;
 import com.example.svgmanager.dto.response.DealerPortalWorkersV2Response;
@@ -81,5 +82,18 @@ public class DealerPortalV2Controller {
             @RequestParam(defaultValue = "100") int size
     ) {
         return ResponseEntity.ok(dealerPortalV2Service.getWorkshopDevices(status, page, size));
+    }
+
+    @GetMapping("/library")
+    @Operation(
+            summary = "Kho mẫu riêng của đại lý và số lượng mẫu dùng chung hệ thống (API V2)",
+            description = "Trả về thống kê mẫu dùng chung, mẫu riêng V2 của đại lý và danh sách phân trang mẫu riêng."
+    )
+    public ResponseEntity<DealerPortalLibraryV2Response> getLibrary(
+            @RequestParam(required = false) @Parameter(description = "Tìm kiếm theo tên file, hãng xe, mẫu xe") String search,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size
+    ) {
+        return ResponseEntity.ok(dealerPortalV2Service.getLibrary(search, page, size));
     }
 }

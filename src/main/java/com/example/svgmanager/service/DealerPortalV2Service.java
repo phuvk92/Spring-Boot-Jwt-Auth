@@ -1,6 +1,7 @@
 package com.example.svgmanager.service;
 
 import com.example.svgmanager.dto.response.DealerPlanV2Response;
+import com.example.svgmanager.dto.response.DealerPortalLibraryV2Response;
 import com.example.svgmanager.dto.response.DealerPortalOverviewV2Response;
 import com.example.svgmanager.dto.response.DealerPortalReportV2Response;
 import com.example.svgmanager.dto.response.DealerPortalWorkersV2Response;
@@ -27,4 +28,6 @@ public interface DealerPortalV2Service {
     );
 
     PageResponse<SystemDeviceResponse> getWorkshopDevices(String status, int page, int size);
+
+    DealerPortalLibraryV2Response getLibrary(String search, int page, int size);
 }

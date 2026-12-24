@@ -5,6 +5,7 @@ import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import io.swagger.v3.oas.annotations.media.Schema;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -61,7 +62,9 @@ public record DealerPortalOverviewV2Response(
             long activeWorkers,
             long totalWorkers,
             long onlineWorkers,
-            boolean presenceVerified
+            boolean presenceVerified,
+            BigDecimal monthFilmMeters,
+            BigDecimal avgFilmMetersPerJob
     ) {
     }
 
@@ -91,7 +94,8 @@ public record DealerPortalOverviewV2Response(
             long errorJobs,
             Double errorRatePercent,
             @JsonSerialize(using = UtcLocalDateTimeSerializer.class)
-            LocalDateTime lastCutAt
+            LocalDateTime lastCutAt,
+            BigDecimal totalFilmMeters
     ) {
     }
 }

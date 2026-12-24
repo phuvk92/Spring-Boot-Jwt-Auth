@@ -5,11 +5,13 @@ import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.time.LocalDateTime;
+import java.util.Map;
 
 @Schema(description = "Danh sách Thợ của xưởng và thống kê tổng hợp (API V2, chỉ role USER thuộc đại lý đang đăng nhập)")
 public record DealerPortalWorkersV2Response(
         WorkerSummary summary,
         PageResponse<UserResponse> workers,
+        Map<Long, Long> monthlyJobsByUserId,
         @JsonSerialize(using = UtcLocalDateTimeSerializer.class)
         LocalDateTime checkedAt
 ) {

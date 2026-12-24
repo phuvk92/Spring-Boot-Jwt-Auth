@@ -41,6 +41,9 @@ public class CutHistoryStatsV2Response {
     @Schema(description = "Danh sách username thợ trong phạm vi để phục vụ lọc")
     private List<String> workers;
 
+    @Schema(description = "Danh sách thợ kèm họ tên để hiển thị bộ lọc")
+    private List<WorkerOption> workerOptions;
+
     public CutHistoryStatsV2Response() {
     }
 
@@ -92,4 +95,9 @@ public class CutHistoryStatsV2Response {
     public void setTotalCutsConsumed(long totalCutsConsumed) { this.totalCutsConsumed = totalCutsConsumed; }
     public List<String> getWorkers() { return workers; }
     public void setWorkers(List<String> workers) { this.workers = workers; }
+    public List<WorkerOption> getWorkerOptions() { return workerOptions; }
+    public void setWorkerOptions(List<WorkerOption> workerOptions) { this.workerOptions = workerOptions; }
+
+    public record WorkerOption(String username, String fullName) {
+    }
 }

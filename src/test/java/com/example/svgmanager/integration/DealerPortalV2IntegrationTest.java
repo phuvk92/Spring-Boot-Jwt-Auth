@@ -231,12 +231,17 @@ class DealerPortalV2IntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalJobs").value(2))
                 .andExpect(jsonPath("$.uniqueVehicles").value(2))
+                .andExpect(jsonPath("$.errorCauses[0].code").value("RECUT"))
                 .andExpect(jsonPath("$.topModels[*].vehicleLabel", not(hasItem("Honda CR-V"))));
 
         mockMvc.perform(get("/api/v2/dealer-portal/plan").with(jwtFor(agentA, "AGENT")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.plan").value("Chuỗi"))
                 .andExpect(jsonPath("$.activatedDevices").value(1));
+
+        mockMvc.perform(get("/api/v2/dealer-portal/library").with(jwtFor(agentA, "AGENT")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.dealerTemplateCount").value(0));
     }
 
     @Test
@@ -397,6 +402,7 @@ class DealerPortalV2IntegrationTest {
                 .andExpect(jsonPath("$.workers.totalElements").value(4))
                 .andExpect(jsonPath("$.workers.totalPages").value(2))
                 .andExpect(jsonPath("$.workers.content", hasSize(2)))
+                .andExpect(jsonPath("$.monthlyJobsByUserId").isMap())
                 .andExpect(jsonPath("$.workers.content[*].role", everyItem(is("USER"))))
                 .andExpect(jsonPath("$.workers.content[*].username", not(hasItem("agent_sg"))))
                 .andExpect(jsonPath("$.workers.content[*].username", not(hasItem("tho_hn_01"))));

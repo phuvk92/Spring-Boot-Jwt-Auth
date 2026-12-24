@@ -29,7 +29,9 @@ public record DealerPortalReportV2Response(
         long uniqueWorkers,
         long totalCutsConsumed,
         BigDecimal totalFilmMeters,
+        BigDecimal wastedFilmMeters,
         List<TopVehicleStat> topModels,
+        List<ErrorCauseStat> errorCauses,
         List<WorkerOutputStat> workerBreakdown,
         @JsonSerialize(using = UtcLocalDateTimeSerializer.class)
         LocalDateTime generatedAt
@@ -39,6 +41,15 @@ public record DealerPortalReportV2Response(
             String vehicleLabel,
             long jobCount,
             int sharePercent
+    ) {
+    }
+
+    public record ErrorCauseStat(
+            String code,
+            String label,
+            long count,
+            int sharePercent,
+            String color
     ) {
     }
 }

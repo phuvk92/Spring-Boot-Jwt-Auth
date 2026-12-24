@@ -59,6 +59,9 @@ public class CutJobV2Response {
     @Schema(description = "Username thợ thực hiện")
     private String username;
 
+    @Schema(description = "Họ tên thợ thực hiện")
+    private String userFullName;
+
     @Schema(description = "Dealer ID đại lý")
     private Long dealerId;
 
@@ -104,6 +107,7 @@ public class CutJobV2Response {
         dto.setBalanceAfter(job.getBalanceAfter());
         if (job.getUser() != null) {
             dto.setUserId(job.getUser().getId());
+            dto.setUserFullName(job.getUser().getFullName());
         }
         String resolvedUsername = job.getUsername();
         if ((resolvedUsername == null || resolvedUsername.isBlank()) && job.getUser() != null) {
@@ -161,6 +165,8 @@ public class CutJobV2Response {
     public void setUserId(Long userId) { this.userId = userId; }
     public String getUsername() { return username; }
     public void setUsername(String username) { this.username = username; }
+    public String getUserFullName() { return userFullName; }
+    public void setUserFullName(String userFullName) { this.userFullName = userFullName; }
     public Long getDealerId() { return dealerId; }
     public void setDealerId(Long dealerId) { this.dealerId = dealerId; }
     public String getDealerName() { return dealerName; }

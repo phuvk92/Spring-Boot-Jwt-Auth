@@ -3,6 +3,8 @@ package com.example.svgmanager.service.impl;
 import com.example.svgmanager.dto.response.DealerCutQuotaResponse;
 import com.example.svgmanager.dto.response.DealerPackageResponse;
 import com.example.svgmanager.dto.response.DealerPlanV2Response;
+import com.example.svgmanager.dto.response.DealerPortalLibraryV2Response;
+import com.example.svgmanager.dto.response.DealerPortalLibraryV2Response.LibraryItem;
 import com.example.svgmanager.dto.response.DealerPortalOverviewV2Response;
 import com.example.svgmanager.dto.response.DealerPortalOverviewV2Response.DailyOutputPoint;
 import com.example.svgmanager.dto.response.DealerPortalOverviewV2Response.DealerInfo;
@@ -11,6 +13,7 @@ import com.example.svgmanager.dto.response.DealerPortalOverviewV2Response.Licens
 import com.example.svgmanager.dto.response.DealerPortalOverviewV2Response.OverviewAlert;
 import com.example.svgmanager.dto.response.DealerPortalOverviewV2Response.WorkerOutputStat;
 import com.example.svgmanager.dto.response.DealerPortalReportV2Response;
+import com.example.svgmanager.dto.response.DealerPortalReportV2Response.ErrorCauseStat;
 import com.example.svgmanager.dto.response.DealerPortalReportV2Response.TopVehicleStat;
 import com.example.svgmanager.dto.response.DealerPortalWorkersV2Response;
 import com.example.svgmanager.dto.response.DealerPortalWorkersV2Response.WorkerSummary;
@@ -25,6 +28,7 @@ import com.example.svgmanager.entity.DeviceStatus;
 import com.example.svgmanager.entity.Role;
 import com.example.svgmanager.entity.User;
 import com.example.svgmanager.entity.UserDevice;
+import com.example.svgmanager.entity.v2.UserSvgFileV2;
 import com.example.svgmanager.exception.ErrorCodes;
 import com.example.svgmanager.exception.ForbiddenException;
 import com.example.svgmanager.mapper.UserMapper;
@@ -33,8 +37,11 @@ import com.example.svgmanager.repository.CutJobSpecification;
 import com.example.svgmanager.repository.DealerCutQuotaRepository;
 import com.example.svgmanager.repository.DealerPackageHistoryRepository;
 import com.example.svgmanager.repository.DealerRepository;
+import com.example.svgmanager.repository.SvgFileRepository;
 import com.example.svgmanager.repository.UserDeviceRepository;
 import com.example.svgmanager.repository.UserRepository;
+import com.example.svgmanager.repository.internal.v2.UserSvgFileV2Repository;
+import com.example.svgmanager.repository.internal.v2.UserSvgFileV2Specification;
 import com.example.svgmanager.security.CurrentUserService;
 import com.example.svgmanager.service.DealerPortalV2Service;
 import com.example.svgmanager.service.DealerService;
@@ -54,6 +61,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -83,6 +91,8 @@ public class DealerPortalV2ServiceImpl implements DealerPortalV2Service {
     private final DealerService dealerService;
     private final DeviceManagementService deviceManagementService;
     private final UserMapper userMapper;
+    private final SvgFileRepository svgFileRepository;
+    private final UserSvgFileV2Repository userSvgFileV2Repository;
     private final KeycloakSessionService keycloakSessionService;
     private final SessionPresenceEvaluator sessionPresenceEvaluator;
     private final int defaultMaxDevices;
@@ -99,6 +109,8 @@ public class DealerPortalV2ServiceImpl implements DealerPortalV2Service {
             DealerService dealerService,
             DeviceManagementService deviceManagementService,
             UserMapper userMapper,
+            SvgFileRepository svgFileRepository,
+            UserSvgFileV2Repository userSvgFileV2Repository,
             KeycloakSessionService keycloakSessionService,
             SessionPresenceEvaluator sessionPresenceEvaluator,
             @Value("${app.device.max-per-user:1}") int defaultMaxDevices
@@ -113,6 +125,8 @@ public class DealerPortalV2ServiceImpl implements DealerPortalV2Service {
         this.dealerService = dealerService;
         this.deviceManagementService = deviceManagementService;
         this.userMapper = userMapper;
+        this.svgFileRepository = svgFileRepository;
+        this.userSvgFileV2Repository = userSvgFileV2Repository;
         this.keycloakSessionService = keycloakSessionService;
         this.sessionPresenceEvaluator = sessionPresenceEvaluator;
         this.defaultMaxDevices = Math.max(1, defaultMaxDevices);
@@ -208,6 +222,8 @@ public class DealerPortalV2ServiceImpl implements DealerPortalV2Service {
         long todayJobs = 0;
         long total14 = 0;
         long error14 = 0;
+        BigDecimal monthFilmMeters = BigDecimal.ZERO;
+        long monthJobsWithMeters = 0;
 
         Map<String, WorkerAccumulator> workerAgg = new HashMap<>();
         Map<String, User> userByUsername = new HashMap<>();
@@ -248,6 +264,10 @@ public class DealerPortalV2ServiceImpl implements DealerPortalV2Service {
             }
 
             if (!jobDate.isBefore(monthStartDate) && !jobDate.isAfter(today)) {
+                if (job.getFilmUsageMeters() != null) {
+                    monthFilmMeters = monthFilmMeters.add(job.getFilmUsageMeters());
+                    monthJobsWithMeters++;
+                }
                 String uname = resolveJobUsername(job);
                 String key = uname.toLowerCase(Locale.ROOT);
                 User linked = job.getUser() != null ? job.getUser() : userByUsername.get(key);
@@ -262,6 +282,10 @@ public class DealerPortalV2ServiceImpl implements DealerPortalV2Service {
                 acc.total++;
                 if (isError) {
                     acc.error++;
+                }
+                if (job.getFilmUsageMeters() != null) {
+                    acc.hasFilmMeters = true;
+                    acc.filmMeters = acc.filmMeters.add(job.getFilmUsageMeters());
                 }
                 if (acc.lastCutAt == null || cutAt.isAfter(acc.lastCutAt)) {
                     acc.lastCutAt = cutAt;
@@ -296,7 +320,8 @@ public class DealerPortalV2ServiceImpl implements DealerPortalV2Service {
                         a.total,
                         a.error,
                         a.total > 0 ? round1(a.error * 100.0 / a.total) : null,
-                        a.lastCutAt
+                        a.lastCutAt,
+                        a.hasFilmMeters ? a.filmMeters.setScale(1, RoundingMode.HALF_UP) : null
                 ))
                 .toList();
 
@@ -330,6 +355,13 @@ public class DealerPortalV2ServiceImpl implements DealerPortalV2Service {
                 maxTotalDevices
         );
 
+        BigDecimal effectiveMonthFilm = monthJobsWithMeters > 0
+                ? monthFilmMeters.setScale(1, RoundingMode.HALF_UP)
+                : null;
+        BigDecimal effectiveAvgFilm = monthJobsWithMeters > 0
+                ? monthFilmMeters.divide(BigDecimal.valueOf(monthJobsWithMeters), 1, RoundingMode.HALF_UP)
+                : null;
+
         KpiSummary kpis = new KpiSummary(
                 yesterdayJobs,
                 todayJobs,
@@ -339,7 +371,9 @@ public class DealerPortalV2ServiceImpl implements DealerPortalV2Service {
                 activeWorkers,
                 totalWorkers,
                 onlineWorkers,
-                presenceVerified
+                presenceVerified,
+                effectiveMonthFilm,
+                effectiveAvgFilm
         );
 
         String chartRangeLabel = "14 ngày gần nhất (" + chartStartDate.format(DateTimeFormatter.ofPattern("dd/MM"))
@@ -463,8 +497,21 @@ public class DealerPortalV2ServiceImpl implements DealerPortalV2Service {
             if (isErrorOutcome(outcome)) {
                 acc.error++;
             }
+            if (row.getFilmUsageMeters() != null) {
+                acc.hasFilmMeters = true;
+                acc.filmMeters = acc.filmMeters.add(row.getFilmUsageMeters());
+            }
             if (row.getCutAt() != null && (acc.lastCutAt == null || row.getCutAt().isAfter(acc.lastCutAt))) {
                 acc.lastCutAt = row.getCutAt();
+            }
+        }
+
+        BigDecimal wastedMeters = BigDecimal.ZERO;
+        boolean hasWastedMeters = false;
+        for (CutJob row : rows) {
+            if (isErrorOutcome(row.getOutcome()) && row.getFilmUsageMeters() != null) {
+                hasWastedMeters = true;
+                wastedMeters = wastedMeters.add(row.getFilmUsageMeters());
             }
         }
 
@@ -484,6 +531,27 @@ public class DealerPortalV2ServiceImpl implements DealerPortalV2Service {
                 ))
                 .toList();
 
+        List<ErrorCauseStat> errorCauses = new ArrayList<>();
+        long maxErr = Math.max(misalignedJobs, recutJobs);
+        if (misalignedJobs > 0) {
+            errorCauses.add(new ErrorCauseStat(
+                    "MISALIGNED",
+                    "Lệch dao / sai áp lực",
+                    misalignedJobs,
+                    maxErr > 0 ? (int) Math.round(misalignedJobs * 100.0 / maxErr) : 0,
+                    "#C2452D"
+            ));
+        }
+        if (recutJobs > 0) {
+            errorCauses.add(new ErrorCauseStat(
+                    "RECUT",
+                    "Cắt lại / điều chỉnh",
+                    recutJobs,
+                    maxErr > 0 ? (int) Math.round(recutJobs * 100.0 / maxErr) : 0,
+                    "#B4741E"
+            ));
+        }
+
         List<WorkerOutputStat> workerBreakdown = workerAgg.values().stream()
                 .sorted(Comparator.comparingLong((WorkerAccumulator a) -> a.total).reversed()
                         .thenComparing(a -> a.fullName, String.CASE_INSENSITIVE_ORDER))
@@ -494,12 +562,16 @@ public class DealerPortalV2ServiceImpl implements DealerPortalV2Service {
                         a.total,
                         a.error,
                         a.total > 0 ? round1(a.error * 100.0 / a.total) : null,
-                        a.lastCutAt
+                        a.lastCutAt,
+                        a.hasFilmMeters ? a.filmMeters.setScale(1, RoundingMode.HALF_UP) : null
                 ))
                 .toList();
 
         long errorJobs = recutJobs + misalignedJobs;
         Double errorRatePercent = totalJobs > 0 ? round1(errorJobs * 100.0 / totalJobs) : null;
+        BigDecimal effectiveWastedMeters = hasWastedMeters
+                ? wastedMeters.setScale(1, RoundingMode.HALF_UP)
+                : (hasMeters && errorJobs == 0 ? BigDecimal.ZERO : null);
 
         return new DealerPortalReportV2Response(
                 normalizedPeriod,
@@ -515,8 +587,10 @@ public class DealerPortalV2ServiceImpl implements DealerPortalV2Service {
                 uniqueVehicles.size(),
                 uniqueWorkers.size(),
                 totalCutsConsumed,
-                hasMeters ? totalMeters : null,
+                hasMeters ? totalMeters.setScale(1, RoundingMode.HALF_UP) : null,
+                effectiveWastedMeters,
                 topModels,
+                errorCauses,
                 workerBreakdown,
                 LocalDateTime.now(ZoneOffset.UTC)
         );
@@ -708,9 +782,28 @@ public class DealerPortalV2ServiceImpl implements DealerPortalV2Service {
                 snapshot
         ));
 
+        LocalDate monthStartDate = today.withDayOfMonth(1);
+        List<CutJob> monthJobs = cutJobRepository.findAll(CutJobSpecification.filter(
+                dealer.getId(),
+                null,
+                null,
+                null,
+                null,
+                null,
+                monthStartDate.atStartOfDay(),
+                today.plusDays(1).atStartOfDay()
+        ));
+        Map<Long, Long> monthlyJobsByUserId = new HashMap<>();
+        for (CutJob job : monthJobs) {
+            if (job.getUser() != null && job.getUser().getId() != null) {
+                monthlyJobsByUserId.merge(job.getUser().getId(), 1L, Long::sum);
+            }
+        }
+
         return new DealerPortalWorkersV2Response(
                 summary,
                 PageResponse.of(mappedPage),
+                monthlyJobsByUserId,
                 LocalDateTime.now(ZoneOffset.UTC)
         );
     }
@@ -730,6 +823,56 @@ public class DealerPortalV2ServiceImpl implements DealerPortalV2Service {
                 size,
                 "lastSeenAt",
                 "desc"
+        );
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public DealerPortalLibraryV2Response getLibrary(String search, int page, int size) {
+        Dealer dealer = requireAgentDealer();
+        long systemTemplateCount = svgFileRepository != null ? svgFileRepository.countByStatus("ACTIVE") : 0L;
+
+        Specification<UserSvgFileV2> allDealerSpec = UserSvgFileV2Specification.filterForAdmin(
+                null, null, null, null, null, dealer.getId(), null, null, null, null
+        );
+        List<UserSvgFileV2> allDealerFiles = userSvgFileV2Repository.findAll(allDealerSpec);
+        long dealerTemplateCount = allDealerFiles.size();
+        long usedStorageBytes = 0L;
+        for (UserSvgFileV2 file : allDealerFiles) {
+            if (file.getFileSize() != null) {
+                usedStorageBytes += file.getFileSize();
+            }
+        }
+
+        String cleanSearch = StringUtils.hasText(search) ? search.trim() : null;
+        Specification<UserSvgFileV2> filteredSpec = UserSvgFileV2Specification.filterForAdmin(
+                cleanSearch, null, null, null, null, dealer.getId(), null, null, null, null
+        );
+        int safePage = Math.max(0, page);
+        int safeSize = Math.min(100, Math.max(1, size));
+        Pageable pageable = PageRequest.of(safePage, safeSize, Sort.by(Sort.Direction.DESC, "createdAt"));
+        Page<UserSvgFileV2> pageResult = userSvgFileV2Repository.findAll(filteredSpec, pageable);
+
+        Page<LibraryItem> mappedItems = pageResult.map(f -> new LibraryItem(
+                f.getId(),
+                f.getFileName(),
+                f.getBrandName(),
+                f.getModelName(),
+                f.getCategory() != null ? f.getCategory().getName() : f.getProductGroup(),
+                f.getFileSize(),
+                f.getUser() != null ? f.getUser().getUsername() : null,
+                f.getUser() != null ? f.getUser().getFullName() : null,
+                f.getCreatedAt(),
+                f.getUpdatedAt(),
+                f.getStatus()
+        ));
+
+        return new DealerPortalLibraryV2Response(
+                systemTemplateCount,
+                dealerTemplateCount,
+                usedStorageBytes,
+                PageResponse.of(mappedItems),
+                LocalDateTime.now(ZoneOffset.UTC)
         );
     }
 
@@ -912,6 +1055,8 @@ public class DealerPortalV2ServiceImpl implements DealerPortalV2Service {
         final String fullName;
         long total = 0;
         long error = 0;
+        BigDecimal filmMeters = BigDecimal.ZERO;
+        boolean hasFilmMeters = false;
         LocalDateTime lastCutAt;
 
         WorkerAccumulator(Long userId, String username, String fullName) {
