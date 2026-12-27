@@ -65,7 +65,7 @@ public class CreateDealerRequest {
     @Size(max = 255, message = "Email đăng nhập tối đa 255 ký tự")
     private String agentEmail;
 
-    @Schema(description = "Mật khẩu ban đầu tài khoản đại lý (tối thiểu 8 ký tự, gồm chữ hoa, thường, số và ký tự đặc biệt)", example = "Agent123456!")
+    @Schema(description = "Mật khẩu ban đầu tài khoản đại lý (tối thiểu 8 ký tự, không bắt buộc chữ hoa hoặc ký tự đặc biệt)", example = "dealer2026")
     private String agentPassword;
 
     @Schema(description = "Họ và tên người dùng đại diện đại lý", example = "Nguyễn Văn Thắng")

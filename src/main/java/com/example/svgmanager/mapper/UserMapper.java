@@ -57,6 +57,7 @@ public class UserMapper {
                 .dealerName(dealerName)
                 .dealerCode(dealerCode)
                 .enabled(user.isEnabled())
+                .accountSupport(user.getRole() != com.example.svgmanager.entity.Role.ADMIN && user.isAccountSupport())
                 .createdAt(user.getCreatedAt())
                 .updatedAt(user.getUpdatedAt())
                 .build();
@@ -99,6 +100,7 @@ public class UserMapper {
                 .dealerId(dealerId)
                 .dealerName(dealerName)
                 .dealerCode(dealerCode)
+                .accountSupport(user.getRole() != com.example.svgmanager.entity.Role.ADMIN && user.isAccountSupport())
                 .build();
     }
 }

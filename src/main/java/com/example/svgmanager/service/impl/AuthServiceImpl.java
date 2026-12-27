@@ -27,6 +27,8 @@ import com.example.svgmanager.service.AuthService;
 import com.example.svgmanager.service.KeycloakSessionService;
 import com.example.svgmanager.service.KeycloakUserService;
 import com.example.svgmanager.service.LoginSessionTrackingService;
+import com.example.svgmanager.service.PasswordPolicyService;
+import com.example.svgmanager.util.KeycloakErrorParser;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
@@ -84,6 +86,14 @@ public class AuthServiceImpl implements AuthService {
     private LoginSessionTrackingService loginSessionTrackingService;
     private KeycloakSessionService keycloakSessionService;
     private KeycloakUserService keycloakUserService;
+    private PasswordPolicyService passwordPolicyService = new PasswordPolicyServiceImpl();
+
+    @Autowired(required = false)
+    public void setPasswordPolicyService(PasswordPolicyService passwordPolicyService) {
+        if (passwordPolicyService != null) {
+            this.passwordPolicyService = passwordPolicyService;
+        }
+    }
 
     public AuthServiceImpl(
             UserRepository userRepository,
@@ -647,6 +657,8 @@ public class AuthServiceImpl implements AuthService {
 
         User currentUser = currentUserService.getCurrentUser();
         String username = currentUser.getUsername();
+        Role targetRole = currentUser.getRole() != null ? currentUser.getRole() : Role.ADMIN;
+        passwordPolicyService.validatePassword(newPassword, targetRole, username, "newPassword");
 
         // 1. Verify current password by authenticating against Keycloak token endpoint
         MultiValueMap<String, String> verifyData = new LinkedMultiValueMap<>();
@@ -730,7 +742,7 @@ public class AuthServiceImpl implements AuthService {
             throw new BadRequestException("Failed to update password in Keycloak");
         } catch (Exception e) {
             log.error("Failed to reset password in Keycloak for user '{}': {}", username, e.getMessage());
-            throw new BadRequestException("Failed to update password: " + e.getMessage());
+            throw KeycloakErrorParser.parseException(e, "changePassword:" + username);
         }
     }
 }

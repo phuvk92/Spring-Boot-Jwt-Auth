@@ -6,7 +6,11 @@ import java.util.List;
 
 import com.example.svgmanager.entity.Role;
 import com.example.svgmanager.util.PasswordUtils;
+import com.example.svgmanager.util.StrictBooleanDeserializer;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
@@ -38,11 +42,7 @@ public class CreateUserRequest {
     private String phone;
 
     @NotBlank(message = "Password cannot be blank")
-    @Pattern(
-            regexp = "^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d)(?=.*[@$!%*?&#^()_+\\-=\\[\\]{};':\"\\\\|,.<>\\/?]).{8,}$",
-            message = "Password must be at least 8 characters long, contain at least one uppercase letter, one lowercase letter, one number, and one special character"
-    )
-    @Schema(example = "Password123!", description = "Initial password")
+    @Schema(example = "pcut2026", description = "Initial password (validated according to target role policy)")
     private String password;
 
     @NotNull(message = "Role is required")
@@ -68,6 +68,14 @@ public class CreateUserRequest {
 
     @Schema(description = "Danh sách ID danh mục kho mẫu & part được cấp quyền", example = "[1, 2]")
     private List<Long> partCategoryIds;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @JsonDeserialize(using = StrictBooleanDeserializer.class)
+    @Schema(description = "Đánh dấu tài khoản hỗ trợ (chỉ ADMIN được phép thiết lập và chỉ áp dụng cho role khác ADMIN)", example = "false", defaultValue = "false")
+    private Boolean accountSupport;
+
+    @JsonIgnore
+    private boolean accountSupportExplicitlyNull = false;
 
     public CreateUserRequest() {
     }
@@ -101,6 +109,7 @@ public class CreateUserRequest {
         private Integer allocatedDays;
         private LocalDate expirationDate;
         private List<Long> partCategoryIds;
+        private Boolean accountSupport;
 
         public Builder username(String username) {
             this.username = com.example.svgmanager.util.UsernameUtils.trimUsername(username);
@@ -162,11 +171,17 @@ public class CreateUserRequest {
             return this;
         }
 
+        public Builder accountSupport(Boolean accountSupport) {
+            this.accountSupport = accountSupport;
+            return this;
+        }
+
         public CreateUserRequest build() {
             CreateUserRequest req = new CreateUserRequest(username, email, fullName, phone, password, role, agentId, dealerId, enabled);
             req.setAllocatedDays(this.allocatedDays);
             req.setExpirationDate(this.expirationDate);
             req.setPartCategoryIds(this.partCategoryIds);
+            req.accountSupport = this.accountSupport;
             return req;
         }
     }
@@ -265,5 +280,19 @@ public class CreateUserRequest {
 
     public void setPartCategoryIds(List<Long> partCategoryIds) {
         this.partCategoryIds = partCategoryIds;
+    }
+
+    public Boolean getAccountSupport() {
+        return accountSupport;
+    }
+
+    @JsonSetter("accountSupport")
+    public void setAccountSupport(Boolean accountSupport) {
+        this.accountSupport = accountSupport;
+        this.accountSupportExplicitlyNull = (accountSupport == null);
+    }
+
+    public boolean isAccountSupportExplicitlyNull() {
+        return accountSupportExplicitlyNull;
     }
 }

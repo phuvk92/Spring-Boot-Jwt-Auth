@@ -5,7 +5,6 @@ import com.fasterxml.jackson.annotation.JsonSetter;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.Pattern;
 
 @Schema(description = "Request object for changing user password")
 public class ChangePasswordRequest {
@@ -15,11 +14,7 @@ public class ChangePasswordRequest {
     private String currentPassword;
 
     @NotBlank(message = "New password cannot be blank")
-    @Pattern(
-            regexp = "^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d)(?=.*[@$!%*?&#^()_+\\-=\\[\\]{};':\"\\\\|,.<>\\/?]).{8,}$",
-            message = "Password must be at least 8 characters long, contain at least one uppercase letter, one lowercase letter, one number, and one special character"
-    )
-    @Schema(example = "NewPassword123!", description = "New secure password complying with complexity rules")
+    @Schema(example = "NewPassword123!", description = "New password complying with role-based security rules")
     private String newPassword;
 
     @Schema(example = "NewPassword123!", description = "Optional confirmation of new password")

@@ -52,6 +52,9 @@ public class UserResponse {
     @Schema(description = "Account enabled status", example = "true")
     private boolean enabled;
 
+    @Schema(description = "Đánh dấu tài khoản hỗ trợ do ADMIN thiết lập (luôn false với ADMIN)", example = "false", requiredMode = Schema.RequiredMode.REQUIRED)
+    private boolean accountSupport;
+
     @Schema(description = "Account creation timestamp", example = "2026-03-30T10:00:00")
     private LocalDateTime createdAt;
 
@@ -160,6 +163,7 @@ public class UserResponse {
         private Integer allocatedDays;
         private boolean expired;
         private List<Long> partCategoryIds;
+        private boolean accountSupport;
 
         public Builder id(Long id) {
             this.id = id;
@@ -256,6 +260,11 @@ public class UserResponse {
             return this;
         }
 
+        public Builder accountSupport(boolean accountSupport) {
+            this.accountSupport = accountSupport;
+            return this;
+        }
+
         public UserResponse build() {
             UserResponse res = new UserResponse(id, keycloakUserId, username, email, fullName, phone, role, agentId, agentUsername,
                     dealerId, dealerName, dealerCode, enabled, createdAt, updatedAt);
@@ -263,6 +272,7 @@ public class UserResponse {
             res.setAllocatedDays(this.allocatedDays);
             res.setExpired(this.expired);
             res.setPartCategoryIds(this.partCategoryIds);
+            res.setAccountSupport(this.accountSupport);
             return res;
         }
     }
@@ -369,6 +379,14 @@ public class UserResponse {
 
     public void setEnabled(boolean enabled) {
         this.enabled = enabled;
+    }
+
+    public boolean isAccountSupport() {
+        return accountSupport;
+    }
+
+    public void setAccountSupport(boolean accountSupport) {
+        this.accountSupport = accountSupport;
     }
 
     public LocalDateTime getCreatedAt() {

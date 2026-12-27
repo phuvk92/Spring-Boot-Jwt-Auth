@@ -5,6 +5,7 @@ import com.example.svgmanager.dto.request.ResetPasswordRequest;
 import com.example.svgmanager.dto.request.UpdateUserRequest;
 import com.example.svgmanager.dto.request.UpdateUserRoleRequest;
 import com.example.svgmanager.dto.request.UpdateUserStatusRequest;
+import com.example.svgmanager.dto.response.AccountSupportResponse;
 import com.example.svgmanager.dto.response.PageResponse;
 import com.example.svgmanager.dto.response.UserResponse;
 import com.example.svgmanager.dto.response.UserStatsResponse;
@@ -12,13 +13,25 @@ import com.example.svgmanager.entity.Role;
 
 public interface UserService {
 
-    UserStatsResponse getUserStats(
+    default UserStatsResponse getUserStats(
             String username,
             String email,
             Role role,
             Boolean enabled,
             String expirationStatus,
             Long dealerId
+    ) {
+        return getUserStats(username, email, role, enabled, expirationStatus, dealerId, null);
+    }
+
+    UserStatsResponse getUserStats(
+            String username,
+            String email,
+            Role role,
+            Boolean enabled,
+            String expirationStatus,
+            Long dealerId,
+            Boolean accountSupport
     );
 
     default PageResponse<UserResponse> getUsers(
@@ -63,6 +76,23 @@ public interface UserService {
         return getUsers(username, email, role, enabled, expirationStatus, dealerId, null, null, page, size, sortBy, sortDirection);
     }
 
+    default PageResponse<UserResponse> getUsers(
+            String username,
+            String email,
+            Role role,
+            Boolean enabled,
+            String expirationStatus,
+            Long dealerId,
+            String presenceStatus,
+            String sessionStatus,
+            int page,
+            int size,
+            String sortBy,
+            String sortDirection
+    ) {
+        return getUsers(username, email, role, enabled, expirationStatus, dealerId, presenceStatus, sessionStatus, null, page, size, sortBy, sortDirection);
+    }
+
     PageResponse<UserResponse> getUsers(
             String username,
             String email,
@@ -72,6 +102,7 @@ public interface UserService {
             Long dealerId,
             String presenceStatus,
             String sessionStatus,
+            Boolean accountSupport,
             int page,
             int size,
             String sortBy,
@@ -87,6 +118,8 @@ public interface UserService {
     UserResponse updateUserStatus(Long id, UpdateUserStatusRequest request);
 
     UserResponse updateUserRole(Long id, UpdateUserRoleRequest request);
+
+    AccountSupportResponse updateAccountSupport(Long userId, Boolean accountSupport);
 
     void resetPassword(Long id, ResetPasswordRequest request);
 

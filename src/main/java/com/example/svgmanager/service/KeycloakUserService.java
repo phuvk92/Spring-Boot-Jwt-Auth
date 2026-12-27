@@ -35,4 +35,11 @@ public interface KeycloakUserService {
      * Best-effort: lỗi chỉ ghi log — việc chặn thật nằm ở bảng user_devices, không phụ thuộc Keycloak.
      */
     void deleteSession(String sessionId);
+
+    /**
+     * Đăng xuất toàn bộ phiên Keycloak hiện có của một user (dùng khi nâng quyền lên ADMIN).
+     */
+    default void logoutUserSessions(String keycloakUserId) {
+        // Default no-op for test doubles
+    }
 }

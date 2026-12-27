@@ -55,6 +55,7 @@ public class UserController {
             @Parameter(description = "Filter by dealer ID") @RequestParam(required = false) Long dealerId,
             @Parameter(description = "Filter by realtime presence status (ONLINE, OFFLINE, UNKNOWN)") @RequestParam(required = false) String presenceStatus,
             @Parameter(description = "Filter by session status (AUTHENTICATED, LOGGED_OUT, EXPIRED, REVOKED, UNKNOWN)") @RequestParam(required = false) String sessionStatus,
+            @Parameter(description = "Filter by account support flag (ADMIN only: true = support accounts, false = regular accounts)") @RequestParam(required = false) Boolean accountSupport,
             @Parameter(description = "Page number (0-based)") @RequestParam(defaultValue = "0") int page,
             @Parameter(description = "Page size") @RequestParam(defaultValue = "20") int size,
             @Parameter(description = "Sort field") @RequestParam(defaultValue = "createdAt") String sortBy,
@@ -62,7 +63,7 @@ public class UserController {
     ) {
         String querySearch = org.springframework.util.StringUtils.hasText(search) ? search : username;
         PageResponse<UserResponse> response = userService.getUsers(
-                querySearch, email, role, enabled, expirationStatus, dealerId, presenceStatus, sessionStatus, page, size, sortBy, sortDirection);
+                querySearch, email, role, enabled, expirationStatus, dealerId, presenceStatus, sessionStatus, accountSupport, page, size, sortBy, sortDirection);
         return ResponseEntity.ok(response);
     }
 
@@ -82,10 +83,11 @@ public class UserController {
             @Parameter(description = "Filter by exact role (ADMIN, AGENT, USER)") @RequestParam(required = false) Role role,
             @Parameter(description = "Filter by enabled status") @RequestParam(required = false) Boolean enabled,
             @Parameter(description = "Filter by expiration status (ALL, VALID, EXPIRED, NO_EXPIRATION)") @RequestParam(required = false) String expirationStatus,
-            @Parameter(description = "Filter by dealer ID") @RequestParam(required = false) Long dealerId
+            @Parameter(description = "Filter by dealer ID") @RequestParam(required = false) Long dealerId,
+            @Parameter(description = "Filter by account support flag (ADMIN only)") @RequestParam(required = false) Boolean accountSupport
     ) {
         String querySearch = org.springframework.util.StringUtils.hasText(search) ? search : username;
-        UserStatsResponse response = userService.getUserStats(querySearch, email, role, enabled, expirationStatus, dealerId);
+        UserStatsResponse response = userService.getUserStats(querySearch, email, role, enabled, expirationStatus, dealerId, accountSupport);
         return ResponseEntity.ok(response);
     }
 

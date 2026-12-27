@@ -329,9 +329,10 @@ class UserStatsIntegrationTest {
     @Test
     @DisplayName("Tình huống 8: Đổi role tài khoản: số lượng hai nhóm liên quan cập nhật đúng")
     void test8_ChangeRoleUpdatesBothCounts() throws Exception {
-        // Change cutterB1 from USER to ADMIN
+        // Change cutterB1 from USER to ADMIN (requires new ADMIN-compliant password per security policy)
         UpdateUserRoleRequest roleReq = new UpdateUserRoleRequest();
         roleReq.setRole(Role.ADMIN);
+        roleReq.setNewPassword("AdminUpgrade123!");
 
         mockMvc.perform(patch("/api/users/" + cutterB1.getId() + "/role")
                 .with(jwtAdmin())

@@ -8,6 +8,7 @@ import com.example.svgmanager.dto.request.ResetPasswordRequest;
 import com.example.svgmanager.dto.request.UpdateUserRequest;
 import com.example.svgmanager.dto.request.UpdateUserRoleRequest;
 import com.example.svgmanager.dto.request.UpdateUserStatusRequest;
+import com.example.svgmanager.dto.response.AccountSupportResponse;
 import com.example.svgmanager.dto.response.PageResponse;
 import com.example.svgmanager.dto.response.UserDeviceResponse;
 import com.example.svgmanager.dto.response.UserResponse;
@@ -34,6 +35,7 @@ import com.example.svgmanager.repository.UserRepository;
 import com.example.svgmanager.security.CurrentUserService;
 import com.example.svgmanager.service.AuditLogService;
 import com.example.svgmanager.service.KeycloakUserService;
+import com.example.svgmanager.service.PasswordPolicyService;
 import com.example.svgmanager.service.UserDeviceService;
 import com.example.svgmanager.service.UserService;
 import jakarta.persistence.criteria.Join;
@@ -101,6 +103,14 @@ public class UserServiceImpl implements UserService {
     private KeycloakSessionService keycloakSessionService;
     private SessionPresenceEvaluator sessionPresenceEvaluator;
     private UserDeviceRepository userDeviceRepository;
+    private PasswordPolicyService passwordPolicyService = new PasswordPolicyServiceImpl();
+
+    @Autowired(required = false)
+    public void setPasswordPolicyService(PasswordPolicyService passwordPolicyService) {
+        if (passwordPolicyService != null) {
+            this.passwordPolicyService = passwordPolicyService;
+        }
+    }
 
     @Autowired(required = false)
     public void setKeycloakSessionService(KeycloakSessionService keycloakSessionService) {
@@ -191,11 +201,16 @@ public class UserServiceImpl implements UserService {
             Role role,
             Boolean enabled,
             String expirationStatus,
-            Long dealerId
+            Long dealerId,
+            Boolean accountSupport
     ) {
         User currentUser = currentUserService.getCurrentUser();
         boolean isAdmin = currentUserService.isAdmin();
         boolean isAgent = currentUserService.isAgent();
+
+        if (!isAdmin && accountSupport != null) {
+            throw new ForbiddenException("Chỉ ADMIN được phép lọc danh sách tài khoản hỗ trợ", ErrorCodes.FORBIDDEN);
+        }
 
         if (!isAdmin && isAgent && dealerId != null) {
             Long agentDealerId = resolveAgentDealerId(currentUser);
@@ -208,7 +223,8 @@ public class UserServiceImpl implements UserService {
                 || org.springframework.util.StringUtils.hasText(email)
                 || enabled != null
                 || org.springframework.util.StringUtils.hasText(expirationStatus)
-                || dealerId != null;
+                || dealerId != null
+                || accountSupport != null;
 
         long adminCount;
         long agentCount;
@@ -247,6 +263,7 @@ public class UserServiceImpl implements UserService {
                 enabled,
                 expirationStatus,
                 dealerId,
+                accountSupport,
                 isAdmin,
                 isAgent,
                 currentUser
@@ -272,6 +289,7 @@ public class UserServiceImpl implements UserService {
             Boolean enabled,
             String expirationStatus,
             Long dealerId,
+            Boolean accountSupport,
             boolean isAdmin,
             boolean isAgent,
             User currentUser
@@ -348,6 +366,9 @@ public class UserServiceImpl implements UserService {
             if (enabled != null) {
                 predicates.add(cb.equal(root.get("enabled"), enabled));
             }
+            if (accountSupport != null) {
+                predicates.add(cb.equal(root.get("accountSupport"), accountSupport));
+            }
             if (org.springframework.util.StringUtils.hasText(expirationStatus)) {
                 LocalDate today = currentBusinessDate();
                 switch (expirationStatus.toUpperCase()) {
@@ -380,6 +401,7 @@ public class UserServiceImpl implements UserService {
             Long dealerId,
             String presenceStatus,
             String sessionStatus,
+            Boolean accountSupport,
             int page,
             int size,
             String sortBy,
@@ -388,6 +410,10 @@ public class UserServiceImpl implements UserService {
         User currentUser = currentUserService.getCurrentUser();
         boolean isAdmin = currentUserService.isAdmin();
         boolean isAgent = currentUserService.isAgent();
+
+        if (!isAdmin && accountSupport != null) {
+            throw new ForbiddenException("Chỉ ADMIN được phép lọc danh sách tài khoản hỗ trợ", ErrorCodes.FORBIDDEN);
+        }
 
         if (!isAdmin && isAgent && dealerId != null) {
             Long agentDealerId = resolveAgentDealerId(currentUser);
@@ -409,6 +435,7 @@ public class UserServiceImpl implements UserService {
                 enabled,
                 expirationStatus,
                 dealerId,
+                accountSupport,
                 isAdmin,
                 isAgent,
                 currentUser
@@ -497,6 +524,17 @@ public class UserServiceImpl implements UserService {
 
         if (!isAdmin && !isAgent) {
             throw new ForbiddenException("Access denied: only ADMIN or AGENT can create users");
+        }
+
+        if (!isAdmin && (request.getAccountSupport() != null || request.isAccountSupportExplicitlyNull())) {
+            throw new ForbiddenException("Chỉ ADMIN mới có quyền thiết lập trạng thái tài khoản hỗ trợ", ErrorCodes.FORBIDDEN);
+        }
+        if (request.isAccountSupportExplicitlyNull()) {
+            throw new BadRequestException(
+                    "Giá trị accountSupport không được để trống (null)",
+                    ErrorCodes.INVALID_ACCOUNT_SUPPORT,
+                    "accountSupport"
+            );
         }
 
         if (request.getEmail() == null || request.getEmail().isBlank()) {
@@ -689,12 +727,25 @@ public class UserServiceImpl implements UserService {
         }
 
         boolean enabled = request.getEnabled() != null ? request.getEnabled() : true;
+        boolean accountSupport = isAdmin && Boolean.TRUE.equals(request.getAccountSupport());
+        if (assignedRole == Role.ADMIN && accountSupport) {
+            throw new BadRequestException(
+                    "Tài khoản ADMIN không thể đánh dấu là tài khoản hỗ trợ",
+                    ErrorCodes.ADMIN_ACCOUNT_SUPPORT_NOT_ALLOWED,
+                    "accountSupport"
+            );
+        }
+        if (assignedRole == Role.ADMIN) {
+            accountSupport = false;
+        }
+        String trimmedInitialPassword = PasswordUtils.trimPassword(request.getPassword());
+        passwordPolicyService.validatePassword(trimmedInitialPassword, assignedRole, effectiveUsername, "password");
 
         // Step 1: Create user in Keycloak (Identity Source of Truth)
         String keycloakUserId = keycloakUserService.createUser(
                 effectiveUsername,
                 normalizedEmail,
-                PasswordUtils.trimPassword(request.getPassword()),
+                trimmedInitialPassword,
                 assignedRole,
                 enabled,
                 request.getFullName()
@@ -722,6 +773,7 @@ public class UserServiceImpl implements UserService {
                     .deleted(false)
                     .allocatedDays(allocatedDays != null ? allocatedDays : 0)
                     .expirationDate(effectiveExpirationDate)
+                    .accountSupport(accountSupport)
                     .build();
 
             User savedUser = userRepository.save(user);
@@ -773,6 +825,10 @@ public class UserServiceImpl implements UserService {
                 String details = String.format("targetUserId=%d, operatorUserId=%d, oldExpirationDate=null, newExpirationDate=%s",
                         savedUser.getId(), currentUser.getId(), savedUser.getExpirationDate());
                 auditLogService.log(actorUsername, actorRole, "USER_EXPIRATION_DATE_CREATED", "User", savedUser.getId(), details);
+            }
+
+            if (savedUser.isAccountSupport()) {
+                logAccountSupportUpdated(currentUser, savedUser, false, true);
             }
 
             return userMapper.toUserResponse(savedUser);
@@ -847,6 +903,50 @@ public class UserServiceImpl implements UserService {
         LocalDate today = currentBusinessDate();
         Role oldRole = user.getRole();
         Role newRole = (isAdmin && request.getRole() != null) ? request.getRole() : oldRole;
+        boolean upgradingToAdmin = oldRole != Role.ADMIN && newRole == Role.ADMIN;
+
+        if (!isAdmin && (request.getAccountSupport() != null || request.isAccountSupportExplicitlyNull())) {
+            throw new ForbiddenException("Chỉ ADMIN mới có quyền thay đổi trạng thái tài khoản hỗ trợ", ErrorCodes.FORBIDDEN);
+        }
+        if (request.isAccountSupportExplicitlyNull()) {
+            throw new BadRequestException(
+                    "Giá trị accountSupport không được để trống (null)",
+                    ErrorCodes.INVALID_ACCOUNT_SUPPORT,
+                    "accountSupport"
+            );
+        }
+        boolean previousAccountSupport = user.isAccountSupport();
+        boolean nextAccountSupport;
+        if (newRole == Role.ADMIN) {
+            if (Boolean.TRUE.equals(request.getAccountSupport())) {
+                throw new BadRequestException(
+                        "Tài khoản ADMIN không thể đánh dấu là tài khoản hỗ trợ",
+                        ErrorCodes.ADMIN_ACCOUNT_SUPPORT_NOT_ALLOWED,
+                        "accountSupport"
+                );
+            }
+            nextAccountSupport = false;
+        } else if (isAdmin && request.getAccountSupport() != null) {
+            nextAccountSupport = request.getAccountSupport();
+        } else {
+            nextAccountSupport = previousAccountSupport;
+        }
+        user.setAccountSupport(nextAccountSupport);
+
+        String rawPass = PasswordUtils.trimOptionalPassword(request.getPassword());
+        if (StringUtils.hasText(rawPass) && !isAdmin && !currentUser.getId().equals(id)) {
+            throw new ForbiddenException("Chỉ ADMIN mới có quyền đặt lại mật khẩu cho người dùng khác");
+        }
+        if (upgradingToAdmin && !StringUtils.hasText(rawPass)) {
+            throw new BadRequestException(
+                    "Khi nâng quyền tài khoản lên ADMIN, bắt buộc phải thiết lập mật khẩu mới đáp ứng chính sách bảo mật ADMIN",
+                    ErrorCodes.PASSWORD_REQUIRED_ON_ADMIN_UPGRADE,
+                    "password"
+            );
+        }
+        if (StringUtils.hasText(rawPass)) {
+            passwordPolicyService.validatePassword(rawPass, newRole, user.getUsername(), "password");
+        }
         if (newRole != Role.ADMIN
                 && request.getExpirationDate() != null
                 && !Objects.equals(request.getExpirationDate(), oldExpirationDate)
@@ -1097,7 +1197,13 @@ public class UserServiceImpl implements UserService {
         if (request.getRole() != null && request.getRole() != oldRole) {
             user.setRole(newRole);
             if (StringUtils.hasText(user.getKeycloakUserId())) {
+                if (StringUtils.hasText(rawPass)) {
+                    keycloakUserService.resetPassword(user.getKeycloakUserId(), rawPass);
+                }
                 keycloakUserService.updateRole(user.getKeycloakUserId(), oldRole, request.getRole());
+            }
+            if (upgradingToAdmin) {
+                revokeAllUserSessionsOnAdminUpgrade(user, currentUser);
             }
         }
 
@@ -1133,11 +1239,7 @@ public class UserServiceImpl implements UserService {
         // Sync updates to Keycloak
         if (StringUtils.hasText(user.getKeycloakUserId())) {
             keycloakUserService.updateUser(user.getKeycloakUserId(), normalizedEmail, request.getEnabled(), user.getFullName());
-            String rawPass = PasswordUtils.trimOptionalPassword(request.getPassword());
-            if (StringUtils.hasText(rawPass)) {
-                if (!currentUserService.isAdmin() && !currentUser.getId().equals(id)) {
-                    throw new ForbiddenException("Chỉ ADMIN mới có quyền đặt lại mật khẩu cho người dùng khác");
-                }
+            if (StringUtils.hasText(rawPass) && (request.getRole() == null || request.getRole() == oldRole)) {
                 keycloakUserService.resetPassword(user.getKeycloakUserId(), rawPass);
             }
         }
@@ -1162,8 +1264,11 @@ public class UserServiceImpl implements UserService {
         }
 
         User updatedUser = userRepository.save(user);
-        log.info("[USER_UPDATED] User id={} ({}) updated successfully. Email changed: {} -> {}, allocatedDays={}",
-                user.getId(), user.getUsername(), oldEmail, normalizedEmail, user.getAllocatedDays());
+        if (previousAccountSupport != updatedUser.isAccountSupport()) {
+            logAccountSupportUpdated(currentUser, updatedUser, previousAccountSupport, updatedUser.isAccountSupport());
+        }
+        log.info("[USER_UPDATED] User id={} ({}) updated successfully. Email changed: {} -> {}, allocatedDays={}, accountSupport={}",
+                user.getId(), user.getUsername(), oldEmail, normalizedEmail, user.getAllocatedDays(), updatedUser.isAccountSupport());
 
         return userMapper.toUserResponse(updatedUser);
     }
@@ -1185,6 +1290,9 @@ public class UserServiceImpl implements UserService {
             }
         }
 
+        String trimmedNewPassword = PasswordUtils.trimPassword(request.getNewPassword());
+        passwordPolicyService.validatePassword(trimmedNewPassword, user.getRole(), user.getUsername(), "newPassword");
+
         String keycloakUserId = user.getKeycloakUserId();
         if (!StringUtils.hasText(keycloakUserId)) {
             // Fallback self-heal attempt by username lookup in Keycloak
@@ -1197,7 +1305,7 @@ public class UserServiceImpl implements UserService {
             }
         }
 
-        keycloakUserService.resetPassword(keycloakUserId, PasswordUtils.trimPassword(request.getNewPassword()));
+        keycloakUserService.resetPassword(keycloakUserId, trimmedNewPassword);
 
         if (auditLogService != null) {
             String actorUsername = currentUser.getUsername();
@@ -1238,10 +1346,25 @@ public class UserServiceImpl implements UserService {
             throw new ForbiddenException("Only ADMIN can directly change user roles");
         }
 
+        User currentUser = currentUserService.getCurrentUser();
         User user = findScopedUserById(id);
         Role oldRole = user.getRole();
+        Role targetRole = request.getRole();
+        boolean upgradingToAdmin = oldRole != Role.ADMIN && targetRole == Role.ADMIN;
 
-        if (request.getRole() == Role.AGENT && user.getDealer() != null) {
+        String rawUpgradePassword = PasswordUtils.trimOptionalPassword(request.getNewPassword());
+        if (upgradingToAdmin) {
+            if (!StringUtils.hasText(rawUpgradePassword)) {
+                throw new BadRequestException(
+                        "Khi nâng quyền tài khoản lên ADMIN, bắt buộc phải thiết lập mật khẩu mới đáp ứng chính sách bảo mật ADMIN",
+                        ErrorCodes.PASSWORD_REQUIRED_ON_ADMIN_UPGRADE,
+                        "newPassword"
+                );
+            }
+            passwordPolicyService.validatePassword(rawUpgradePassword, Role.ADMIN, user.getUsername(), "newPassword");
+        }
+
+        if (targetRole == Role.AGENT && user.getDealer() != null) {
             if (userRepository.existsByDealerIdAndRoleAndIdNotAndDeletedFalse(user.getDealer().getId(), Role.AGENT, user.getId())) {
                 throw new ConflictException("Đại lý '" + user.getDealer().getName() + "' đã có tài khoản AGENT liên kết. Mỗi đại lý chỉ có duy nhất một tài khoản role AGENT.");
             }
@@ -1251,15 +1374,96 @@ public class UserServiceImpl implements UserService {
             dealerRepository.save(user.getDealer());
         }
 
-        user.setRole(request.getRole());
-
         if (StringUtils.hasText(user.getKeycloakUserId())) {
-            keycloakUserService.updateRole(user.getKeycloakUserId(), oldRole, request.getRole());
+            if (upgradingToAdmin) {
+                keycloakUserService.resetPassword(user.getKeycloakUserId(), rawUpgradePassword);
+            }
+            keycloakUserService.updateRole(user.getKeycloakUserId(), oldRole, targetRole);
         }
 
+        boolean previousAccountSupport = user.isAccountSupport();
+        if (targetRole == Role.ADMIN) {
+            user.setAccountSupport(false);
+        }
+
+        user.setRole(targetRole);
         User updatedUser = userRepository.save(user);
-        log.info("[ROLE_CHANGED] User id={} ({}) role changed from {} to {}", user.getId(), user.getUsername(), oldRole, request.getRole());
+
+        if (previousAccountSupport != updatedUser.isAccountSupport()) {
+            logAccountSupportUpdated(currentUser, updatedUser, previousAccountSupport, updatedUser.isAccountSupport());
+        }
+
+        if (upgradingToAdmin) {
+            revokeAllUserSessionsOnAdminUpgrade(updatedUser, currentUser);
+        }
+
+        log.info("[ROLE_CHANGED] User id={} ({}) role changed from {} to {}", user.getId(), user.getUsername(), oldRole, targetRole);
         return userMapper.toUserResponse(updatedUser);
+    }
+
+    @Override
+    @Transactional
+    public AccountSupportResponse updateAccountSupport(Long userId, Boolean accountSupport) {
+        if (!currentUserService.isAdmin()) {
+            throw new ForbiddenException("Chỉ ADMIN mới có quyền thay đổi trạng thái tài khoản hỗ trợ", ErrorCodes.FORBIDDEN);
+        }
+        if (accountSupport == null) {
+            throw new BadRequestException(
+                    "Giá trị accountSupport không được để trống (null)",
+                    ErrorCodes.INVALID_ACCOUNT_SUPPORT,
+                    "accountSupport"
+            );
+        }
+
+        User currentUser = currentUserService.getCurrentUser();
+        User targetUser = findScopedUserById(userId);
+        if (targetUser.getRole() == Role.ADMIN && Boolean.TRUE.equals(accountSupport)) {
+            throw new BadRequestException(
+                    "Tài khoản ADMIN không thể đánh dấu là tài khoản hỗ trợ",
+                    ErrorCodes.ADMIN_ACCOUNT_SUPPORT_NOT_ALLOWED,
+                    "accountSupport"
+            );
+        }
+
+        boolean previousValue = targetUser.isAccountSupport();
+        boolean nextValue = targetUser.getRole() == Role.ADMIN ? false : Boolean.TRUE.equals(accountSupport);
+        if (previousValue != nextValue) {
+            targetUser.setAccountSupport(nextValue);
+            User savedUser = userRepository.save(targetUser);
+            logAccountSupportUpdated(currentUser, savedUser, previousValue, nextValue);
+            log.info("[ACCOUNT_SUPPORT_UPDATED] User id={} ({}) accountSupport changed: {} -> {}",
+                    savedUser.getId(), savedUser.getUsername(), previousValue, nextValue);
+            return new AccountSupportResponse(savedUser.getId(), savedUser.isAccountSupport());
+        }
+
+        return new AccountSupportResponse(targetUser.getId(), targetUser.isAccountSupport());
+    }
+
+    private void logAccountSupportUpdated(User actor, User targetUser, boolean previousValue, boolean newValue) {
+        if (auditLogService == null || actor == null || targetUser == null) {
+            return;
+        }
+        String actorRole = actor.getRole() != null ? actor.getRole().name() : "ADMIN";
+        Long targetDealerId = targetUser.getDealer() != null ? targetUser.getDealer().getId() : null;
+        String details = String.format(
+                "actorUserId=%d, actorUsername='%s', targetUserId=%d, targetUsername='%s', dealerId=%s, previousValue=%s, newValue=%s, result=SUCCESS",
+                actor.getId(), actor.getUsername(), targetUser.getId(), targetUser.getUsername(), targetDealerId, previousValue, newValue);
+        auditLogService.log(actor.getUsername(), actorRole, "ACCOUNT_SUPPORT_UPDATED", "User", targetUser.getId(), details);
+    }
+
+    private void revokeAllUserSessionsOnAdminUpgrade(User targetUser, User operator) {
+        if (userDeviceService != null) {
+            userDeviceService.revokeOtherSessions(targetUser, null);
+        }
+        if (StringUtils.hasText(targetUser.getKeycloakUserId())) {
+            keycloakUserService.logoutUserSessions(targetUser.getKeycloakUserId());
+        }
+        if (auditLogService != null && operator != null) {
+            String actorRole = operator.getRole() != null ? operator.getRole().name() : "ADMIN";
+            String details = String.format("targetUserId=%d, targetUsername='%s', action=ROLE_UPGRADED_TO_ADMIN_SESSIONS_REVOKED",
+                    targetUser.getId(), targetUser.getUsername());
+            auditLogService.log(operator.getUsername(), actorRole, "USER_ROLE_UPGRADED_TO_ADMIN", "User", targetUser.getId(), details);
+        }
     }
 
     @Override

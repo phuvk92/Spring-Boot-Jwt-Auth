@@ -352,6 +352,45 @@ class InternalAuthServiceImplTest {
     }
 
     @Test
+    @DisplayName("USER internal changePassword accepts simplified >=8 char password and rejects common/short/username")
+    void testChangePassword_RoleBasedPolicy_UserAndAdmin() {
+        when(currentUserService.getCurrentUser()).thenReturn(validUser);
+
+        assertThatThrownBy(() -> internalAuthService.changePassword(
+                new InternalChangePasswordRequest("CurrentPass123!", "1234567", "1234567")))
+                .isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> internalAuthService.changePassword(
+                new InternalChangePasswordRequest("CurrentPass123!", "12345678", "12345678")))
+                .isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> internalAuthService.changePassword(
+                new InternalChangePasswordRequest("CurrentPass123!", "dealer_user01", "dealer_user01")))
+                .isInstanceOf(BadRequestException.class);
+
+        mockServer.expect(requestTo(TOKEN_URI))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess("{\"access_token\":\"verified_ok\"}", MediaType.APPLICATION_JSON));
+
+        InternalChangePasswordResponse simpleResp = internalAuthService.changePassword(
+                new InternalChangePasswordRequest("CurrentPass123!", "pcut2026", "pcut2026"));
+        assertThat(simpleResp.success()).isTrue();
+        verify(keycloakUserService).resetPassword("kc-user-uuid-1001", "pcut2026");
+
+        User adminUser = User.builder()
+                .id(99L)
+                .username("admin_cutter")
+                .email("admin_cutter@test.com")
+                .role(Role.ADMIN)
+                .keycloakUserId("kc-admin-cutter")
+                .enabled(true)
+                .build();
+        when(currentUserService.getCurrentUser()).thenReturn(adminUser);
+
+        assertThatThrownBy(() -> internalAuthService.changePassword(
+                new InternalChangePasswordRequest("AdminPass123!", "pcut2026", "pcut2026")))
+                .isInstanceOf(BadRequestException.class);
+    }
+
+    @Test
     @DisplayName("Change password rejects when new password and confirm password mismatch")
     void testChangePassword_MismatchNewPassword_ThrowsBadRequest() {
         InternalChangePasswordRequest request = new InternalChangePasswordRequest(
@@ -633,7 +672,7 @@ class InternalAuthServiceImplTest {
         mockServer.expect(requestTo(TOKEN_URI)).andExpect(method(HttpMethod.POST))
                 .andRespond(withSuccess("{\"access_token\":\"verified_ok\"}", MediaType.APPLICATION_JSON));
 
-        internalAuthService.changePassword(new InternalChangePasswordRequest("Cur123!", "New456!", "New456!"));
+        internalAuthService.changePassword(new InternalChangePasswordRequest("Cur123!", "New45678!", "New45678!"));
 
         verify(userDeviceService).revokeOtherSessions(validUser, "sid-current");
     }

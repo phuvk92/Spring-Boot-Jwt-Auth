@@ -34,9 +34,17 @@ public record InternalUserResponse(
         Boolean enabled,
 
         @Schema(description = "Số ngày được cấp phép", example = "365")
-        Integer allocatedDays
+        Integer allocatedDays,
+
+        @Schema(description = "Đánh dấu tài khoản hỗ trợ do quản trị viên thiết lập", example = "false", requiredMode = Schema.RequiredMode.REQUIRED)
+        boolean accountSupport
 ) {
     public InternalUserResponse(Long id, String username, String displayName, Long dealerId, String dealerName, String role) {
-        this(id, username, displayName, dealerId, dealerName, role, null, false, true, 0);
+        this(id, username, displayName, dealerId, dealerName, role, null, false, true, 0, false);
+    }
+
+    public InternalUserResponse(Long id, String username, String displayName, Long dealerId, String dealerName, String role,
+                                LocalDate expirationDate, Boolean isExpired, Boolean enabled, Integer allocatedDays) {
+        this(id, username, displayName, dealerId, dealerName, role, expirationDate, isExpired, enabled, allocatedDays, false);
     }
 }

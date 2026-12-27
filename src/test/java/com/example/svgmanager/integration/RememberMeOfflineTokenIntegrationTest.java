@@ -269,11 +269,11 @@ class RememberMeOfflineTokenIntegrationTest {
         when(currentUserService.getCurrentUser()).thenReturn(user);
         when(currentUserService.getCurrentJwt()).thenReturn(Optional.of(jwt));
 
-        authService.changePassword(new InternalChangePasswordRequest("Pass123!", "Moi456!", "Moi456!"));
+        authService.changePassword(new InternalChangePasswordRequest("Pass123!", "Moi45678!", "Moi45678!"));
 
         // Máy B: liên kết phiên bị gỡ + Keycloak xoá session → refresh → 401
         assertThat(userDeviceRepository.findByKeycloakSessionId("sid-B")).isEmpty();
-        verify(keycloakUserService).resetPassword("kc-remember-1", "Moi456!");
+        verify(keycloakUserService).resetPassword("kc-remember-1", "Moi45678!");
         verify(keycloakUserService).deleteSession("sid-B");
         assertThat(userDeviceRepository.findByKeycloakSessionId("sid-A")).isPresent();
 

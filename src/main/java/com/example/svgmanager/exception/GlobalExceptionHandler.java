@@ -411,6 +411,20 @@ public class GlobalExceptionHandler {
             return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).body(errorResponse);
         }
 
+        if (msg != null && msg.contains("accountSupport")) {
+            setAuditErrorCode(request, ErrorCodes.INVALID_ACCOUNT_SUPPORT);
+            ErrorResponse errorResponse = ErrorResponse.builder()
+                    .timestamp(LocalDateTime.now())
+                    .status(HttpStatus.BAD_REQUEST.value())
+                    .error(HttpStatus.BAD_REQUEST.getReasonPhrase())
+                    .message(resolveMessage(ErrorCodes.INVALID_ACCOUNT_SUPPORT, "Giá trị accountSupport phải là kiểu boolean (true hoặc false)."))
+                    .path(request.getRequestURI())
+                    .code(ErrorCodes.INVALID_ACCOUNT_SUPPORT)
+                    .field("accountSupport")
+                    .build();
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(errorResponse);
+        }
+
         setAuditErrorCode(request, ErrorCodes.DESIGN_INVALID);
         ErrorResponse errorResponse = ErrorResponse.builder()
                 .timestamp(LocalDateTime.now())

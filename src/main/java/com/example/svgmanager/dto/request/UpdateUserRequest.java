@@ -6,8 +6,12 @@ import java.util.List;
 
 import com.example.svgmanager.entity.Role;
 import com.example.svgmanager.util.PasswordUtils;
+import com.example.svgmanager.util.StrictBooleanDeserializer;
 import com.example.svgmanager.util.UsernameUtils;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
@@ -49,11 +53,7 @@ public class UpdateUserRequest {
     @Schema(example = "true", description = "Account active status")
     private Boolean enabled = true;
 
-    @Pattern(
-            regexp = "^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d)(?=.*[@$!%*?&#^()_+\\-=\\[\\]{};':\"\\\\|,.<>\\/?]).{8,}$",
-            message = "Password must be at least 8 characters long, contain at least one uppercase letter, one lowercase letter, one number, and one special character"
-    )
-    @Schema(example = "NewPassword123!", description = "Optional new password. Leave null or empty to keep current password.")
+    @Schema(example = "pcut2026", description = "Optional new password (validated according to target role policy). Leave null or empty to keep current password.")
     private String password;
 
     @Schema(example = "360", description = "Số ngày phân bổ mới từ quỹ đại lý nếu muốn thay đổi")
@@ -70,6 +70,14 @@ public class UpdateUserRequest {
 
     @Schema(description = "Danh sách ID danh mục kho mẫu & part được cấp quyền. null = giữ nguyên, rỗng [] = thu hồi toàn bộ", example = "[1, 2]")
     private List<Long> partCategoryIds;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @JsonDeserialize(using = StrictBooleanDeserializer.class)
+    @Schema(description = "Đánh dấu tài khoản hỗ trợ (không truyền = giữ nguyên; true = bật; false = tắt; null = không hợp lệ; ADMIN luôn false)", example = "true")
+    private Boolean accountSupport;
+
+    @JsonIgnore
+    private boolean accountSupportExplicitlyNull = false;
 
     public UpdateUserRequest() {
     }
@@ -108,6 +116,7 @@ public class UpdateUserRequest {
         private LocalDate expirationDate;
         private Integer maxDevices;
         private List<Long> partCategoryIds;
+        private Boolean accountSupport;
 
         public Builder username(String username) {
             this.username = UsernameUtils.trimUsername(username);
@@ -174,12 +183,18 @@ public class UpdateUserRequest {
             return this;
         }
 
+        public Builder accountSupport(Boolean accountSupport) {
+            this.accountSupport = accountSupport;
+            return this;
+        }
+
         public UpdateUserRequest build() {
             UpdateUserRequest req = new UpdateUserRequest(username, email, fullName, phone, role, agentId, dealerId, enabled, password);
             req.setAllocatedDays(this.allocatedDays);
             req.setExpirationDate(this.expirationDate);
             req.setMaxDevices(this.maxDevices);
             req.setPartCategoryIds(this.partCategoryIds);
+            req.accountSupport = this.accountSupport;
             return req;
         }
     }
@@ -288,5 +303,19 @@ public class UpdateUserRequest {
 
     public void setPartCategoryIds(List<Long> partCategoryIds) {
         this.partCategoryIds = partCategoryIds;
+    }
+
+    public Boolean getAccountSupport() {
+        return accountSupport;
+    }
+
+    @JsonSetter("accountSupport")
+    public void setAccountSupport(Boolean accountSupport) {
+        this.accountSupport = accountSupport;
+        this.accountSupportExplicitlyNull = (accountSupport == null);
+    }
+
+    public boolean isAccountSupportExplicitlyNull() {
+        return accountSupportExplicitlyNull;
     }
 }

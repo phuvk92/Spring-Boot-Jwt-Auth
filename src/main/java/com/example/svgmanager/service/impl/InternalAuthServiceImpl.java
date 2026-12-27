@@ -29,6 +29,7 @@ import com.example.svgmanager.service.InternalAuthService;
 import com.example.svgmanager.service.KeycloakSessionService;
 import com.example.svgmanager.service.KeycloakUserService;
 import com.example.svgmanager.service.LoginSessionTrackingService;
+import com.example.svgmanager.service.PasswordPolicyService;
 import com.example.svgmanager.service.UserDeviceService;
 import com.example.svgmanager.security.TokenClaims;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -77,6 +78,14 @@ public class InternalAuthServiceImpl implements InternalAuthService {
     private KeycloakSessionService keycloakSessionService;
     private UserDeviceRepository userDeviceRepository;
     private DealerLogoService dealerLogoService;
+    private PasswordPolicyService passwordPolicyService = new PasswordPolicyServiceImpl();
+
+    @Autowired(required = false)
+    public void setPasswordPolicyService(PasswordPolicyService passwordPolicyService) {
+        if (passwordPolicyService != null) {
+            this.passwordPolicyService = passwordPolicyService;
+        }
+    }
 
     @Autowired
     public InternalAuthServiceImpl(
@@ -298,7 +307,8 @@ public class InternalAuthServiceImpl implements InternalAuthService {
                 user.getExpirationDate(),
                 user.isExpired(),
                 user.isEnabled(),
-                user.getAllocatedDays()
+                user.getAllocatedDays(),
+                user.getRole() != Role.ADMIN && user.isAccountSupport()
         );
 
         String accessToken = (String) tokenResponse.get("access_token");
@@ -464,7 +474,8 @@ public class InternalAuthServiceImpl implements InternalAuthService {
                 user.getExpirationDate(),
                 user.isExpired(),
                 user.isEnabled(),
-                user.getAllocatedDays()
+                user.getAllocatedDays(),
+                user.getRole() != Role.ADMIN && user.isAccountSupport()
         );
 
         auditLogService.log(user.getUsername(), roleStr, "TOKEN_REFRESH", "User", user.getId(),
@@ -658,9 +669,11 @@ public class InternalAuthServiceImpl implements InternalAuthService {
             throw new BadRequestException("New password must be different from current password");
         }
 
-        // 2. Identify currently authenticated user
+        // 2. Identify currently authenticated user and enforce Role-Based Password Policy
         User currentUser = currentUserService.getCurrentUser();
         String username = currentUser.getUsername();
+        Role targetRole = currentUser.getRole() != null ? currentUser.getRole() : Role.USER;
+        passwordPolicyService.validatePassword(newPassword, targetRole, username, "newPassword");
         String keycloakUserId = currentUser.getKeycloakUserId();
 
         if (keycloakUserId == null || keycloakUserId.isBlank()) {

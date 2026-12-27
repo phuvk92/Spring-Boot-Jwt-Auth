@@ -89,6 +89,12 @@ public final class ErrorCodes {
 
     /** Mật khẩu không đáp ứng chính sách bảo mật (độ dài, ký tự đặc biệt, etc.). */
     public static final String PASSWORD_POLICY_VIOLATION = "PASSWORD_POLICY_VIOLATION";
+    public static final String PASSWORD_REQUIRED = "PASSWORD_REQUIRED";
+    public static final String PASSWORD_TOO_SHORT = "PASSWORD_TOO_SHORT";
+    public static final String PASSWORD_COMMON_OR_WEAK = "PASSWORD_COMMON_OR_WEAK";
+    public static final String PASSWORD_SAME_AS_USERNAME = "PASSWORD_SAME_AS_USERNAME";
+    public static final String PASSWORD_ADMIN_POLICY_VIOLATION = "PASSWORD_ADMIN_POLICY_VIOLATION";
+    public static final String PASSWORD_REQUIRED_ON_ADMIN_UPGRADE = "PASSWORD_REQUIRED_ON_ADMIN_UPGRADE";
 
     /** Không tìm thấy tài khoản người dùng. */
     public static final String USER_NOT_FOUND = "USER_NOT_FOUND";
@@ -114,6 +120,10 @@ public final class ErrorCodes {
 
     /** Không có quyền truy cập hoặc thực hiện thao tác. */
     public static final String FORBIDDEN = "FORBIDDEN";
+    /** Tài khoản ADMIN không được phép gắn cờ tài khoản hỗ trợ. */
+    public static final String ADMIN_ACCOUNT_SUPPORT_NOT_ALLOWED = "ADMIN_ACCOUNT_SUPPORT_NOT_ALLOWED";
+    /** Giá trị accountSupport không hợp lệ (ví dụ truyền explicit null). */
+    public static final String INVALID_ACCOUNT_SUPPORT = "INVALID_ACCOUNT_SUPPORT";
     /** Đại lý đã hết số lượt Cut được cấp. */
     public static final String QUOTA_EXCEEDED = "QUOTA_EXCEEDED";
 

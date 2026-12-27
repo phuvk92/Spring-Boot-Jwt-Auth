@@ -28,6 +28,7 @@ import com.example.svgmanager.repository.UserRepository;
 import com.example.svgmanager.security.CurrentUserService;
 import com.example.svgmanager.service.DealerService;
 import com.example.svgmanager.service.KeycloakUserService;
+import com.example.svgmanager.service.PasswordPolicyService;
 import jakarta.persistence.criteria.Join;
 import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.Predicate;
@@ -61,9 +62,6 @@ public class DealerServiceImpl implements DealerService {
     private static final Logger log = LoggerFactory.getLogger(DealerServiceImpl.class);
     private static final String CHAR_POOL = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
     private static final SecureRandom RANDOM = new SecureRandom();
-    private static final Pattern PASSWORD_PATTERN = Pattern.compile(
-            "^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d)(?=.*[@$!%*?&#^()_+\\-=\\[\\]{};':\"\\\\|,.<>\\/?]).{8,}$"
-    );
     private static final Pattern EMAIL_PATTERN = Pattern.compile(
             "^[A-Za-z0-9+_.-]+@(.+)$"
     );
@@ -76,6 +74,14 @@ public class DealerServiceImpl implements DealerService {
     private final UserMapper userMapper;
     private final SvgFileRepository svgFileRepository;
     private final UserPartCategoryPermissionRepository userPartCategoryPermissionRepository;
+    private PasswordPolicyService passwordPolicyService = new PasswordPolicyServiceImpl();
+
+    @Autowired(required = false)
+    public void setPasswordPolicyService(PasswordPolicyService passwordPolicyService) {
+        if (passwordPolicyService != null) {
+            this.passwordPolicyService = passwordPolicyService;
+        }
+    }
 
     public DealerServiceImpl(DealerRepository dealerRepository,
                              DealerPackageHistoryRepository dealerPackageHistoryRepository,
@@ -261,12 +267,7 @@ public class DealerServiceImpl implements DealerService {
         String effectiveAgentUsername = UsernameUtils.validateUsername(request.getAgentUsername(), "agentUsername");
 
         String trimmedAgentPassword = PasswordUtils.trimPassword(request.getAgentPassword());
-        if (!StringUtils.hasText(trimmedAgentPassword)) {
-            throw new BadRequestException("Mật khẩu tài khoản đại lý không được để trống", "PASSWORD_REQUIRED", "agentPassword");
-        }
-        if (!PASSWORD_PATTERN.matcher(trimmedAgentPassword).matches()) {
-            throw new BadRequestException("Mật khẩu đại lý phải có ít nhất 8 ký tự, gồm chữ hoa, chữ thường, số và ký tự đặc biệt", ErrorCodes.PASSWORD_POLICY_VIOLATION, "agentPassword");
-        }
+        passwordPolicyService.validatePassword(trimmedAgentPassword, Role.AGENT, effectiveAgentUsername, "agentPassword");
 
         if (userRepository.existsByUsername(effectiveAgentUsername)) {
             throw new ConflictException("Tên đăng nhập '" + effectiveAgentUsername + "' đã được sử dụng", ErrorCodes.USERNAME_ALREADY_EXISTS, "agentUsername");
@@ -584,9 +585,7 @@ public class DealerServiceImpl implements DealerService {
             }
             String trimmedUpdatePass = PasswordUtils.trimOptionalPassword(request.getAgentPassword());
             if (StringUtils.hasText(trimmedUpdatePass)) {
-                if (!PASSWORD_PATTERN.matcher(trimmedUpdatePass).matches()) {
-                    throw new BadRequestException("Mật khẩu đại lý phải có ít nhất 8 ký tự, gồm chữ hoa, chữ thường, số và ký tự đặc biệt", ErrorCodes.PASSWORD_POLICY_VIOLATION, "agentPassword");
-                }
+                passwordPolicyService.validatePassword(trimmedUpdatePass, Role.AGENT, agentUser.getUsername(), "agentPassword");
                 if (StringUtils.hasText(agentUser.getKeycloakUserId())) {
                     try {
                         keycloakUserService.resetPassword(agentUser.getKeycloakUserId(), trimmedUpdatePass);
@@ -606,6 +605,7 @@ public class DealerServiceImpl implements DealerService {
                 throw new BadRequestException("Email tài khoản đại lý là bắt buộc", "EMAIL_REQUIRED", "agentEmail");
             }
             String effectiveUsername = UsernameUtils.validateUsername(request.getAgentUsername(), "agentUsername");
+            passwordPolicyService.validatePassword(reconcilePass, Role.AGENT, effectiveUsername, "agentPassword");
 
             if (userRepository.existsByUsername(effectiveUsername)) {
                 throw new ConflictException("Tên đăng nhập '" + effectiveUsername + "' đã được sử dụng", ErrorCodes.USERNAME_ALREADY_EXISTS, "agentUsername");

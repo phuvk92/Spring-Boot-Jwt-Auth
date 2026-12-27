@@ -103,6 +103,7 @@ com.example.svgmanager
 | **Cập nhật User** | `PUT /api/users/{id}` | ✅ | ❌ (403) | ❌ (403) | ❌ (401) |
 | **Đổi trạng thái User** | `PATCH /api/users/{id}/status` | ✅ | ❌ (403) | ❌ (403) | ❌ (401) |
 | **Đổi vai trò User** | `PATCH /api/users/{id}/role` | ✅ | ❌ (403) | ❌ (403) | ❌ (401) |
+| **Bật/tắt Tài khoản hỗ trợ (V2)** | `PATCH /api/v2/users/{userId}/account-support` | ✅ | ❌ (403) | ❌ (403) | ❌ (401) |
 | **Xóa User** | `DELETE /api/users/{id}` | ✅ *(Trừ bản thân & User có SVG)* | ❌ (403) | ❌ (403) | ❌ (401) |
 | **Tải lên SVG** | `POST /api/svg/upload` | ✅ | ✅ | ❌ (403) | ❌ (401) |
 | **Danh sách SVG** | `GET /api/svg` | ✅ | ✅ | ✅ | ❌ (401) |
@@ -145,7 +146,8 @@ Phân hệ Internal API V2 (`/api/internal/v2/**`) được thiết kế riêng 
 - **Web Admin Portal:** Màn hình **Quản trị → Audit Log** (`/audit`) cung cấp Dashboard thống kê, bộ lọc đa tiêu chí, drawer chi tiết 3 lớp và xuất báo cáo CSV an toàn.
 
 > 📄 **Tài liệu chi tiết gửi Client tích hợp:**
-> > - [Tài liệu đặc tả tích hợp toàn bộ hệ thống API (Word Document)](./Tai_Lieu_Tich_Hop_API_He_Thong.docx)
+> - [Tài liệu Internal API & Quản lý User (`accountSupport`)](./docs/api/INTERNAL_API.md)
+> - [Tài liệu đặc tả tích hợp toàn bộ hệ thống API (Word Document)](./Tai_Lieu_Tich_Hop_API_He_Thong.docx)
 
 ### 🚗 Cây xe 4 cấp (Data Center v2 — V14)
 

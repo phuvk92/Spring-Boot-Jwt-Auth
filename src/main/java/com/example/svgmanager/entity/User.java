@@ -86,6 +86,9 @@ public class User {
     @Column(name = "default_unit", length = 20)
     private String defaultUnit;
 
+    @Column(name = "account_support", nullable = false)
+    private boolean accountSupport = false;
+
     public User() {
     }
 
@@ -135,6 +138,7 @@ public class User {
         private LocalDateTime updatedAt;
         private Integer allocatedDays = 0;
         private LocalDate expirationDate;
+        private boolean accountSupport = false;
 
         public Builder id(Long id) {
             this.id = id;
@@ -216,10 +220,16 @@ public class User {
             return this;
         }
 
+        public Builder accountSupport(boolean accountSupport) {
+            this.accountSupport = accountSupport;
+            return this;
+        }
+
         public User build() {
             User user = new User(id, keycloakUserId, username, email, password, fullName, phone, role, agent, dealer, enabled, deleted, createdAt, updatedAt);
             user.setAllocatedDays(this.allocatedDays);
             user.setExpirationDate(this.expirationDate);
+            user.setAccountSupport(this.accountSupport);
             return user;
         }
     }
@@ -409,5 +419,13 @@ public class User {
 
     public void setDefaultUnit(String defaultUnit) {
         this.defaultUnit = defaultUnit;
+    }
+
+    public boolean isAccountSupport() {
+        return accountSupport;
+    }
+
+    public void setAccountSupport(boolean accountSupport) {
+        this.accountSupport = accountSupport;
     }
 }

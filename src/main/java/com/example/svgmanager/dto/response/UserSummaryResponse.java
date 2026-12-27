@@ -27,6 +27,9 @@ public class UserSummaryResponse {
     @Schema(example = "DL-0104", description = "Mã đại lý")
     private String dealerCode;
 
+    @Schema(example = "false", description = "Đánh dấu tài khoản hỗ trợ (luôn false với ADMIN)")
+    private boolean accountSupport;
+
     public UserSummaryResponse() {
     }
 
@@ -59,6 +62,7 @@ public class UserSummaryResponse {
         private Long dealerId;
         private String dealerName;
         private String dealerCode;
+        private boolean accountSupport;
 
         public Builder id(Long id) {
             this.id = id;
@@ -95,8 +99,15 @@ public class UserSummaryResponse {
             return this;
         }
 
+        public Builder accountSupport(boolean accountSupport) {
+            this.accountSupport = accountSupport;
+            return this;
+        }
+
         public UserSummaryResponse build() {
-            return new UserSummaryResponse(id, username, email, role, dealerId, dealerName, dealerCode);
+            UserSummaryResponse res = new UserSummaryResponse(id, username, email, role, dealerId, dealerName, dealerCode);
+            res.setAccountSupport(this.accountSupport);
+            return res;
         }
     }
 
@@ -154,5 +165,13 @@ public class UserSummaryResponse {
 
     public void setDealerCode(String dealerCode) {
         this.dealerCode = dealerCode;
+    }
+
+    public boolean isAccountSupport() {
+        return accountSupport;
+    }
+
+    public void setAccountSupport(boolean accountSupport) {
+        this.accountSupport = accountSupport;
     }
 }

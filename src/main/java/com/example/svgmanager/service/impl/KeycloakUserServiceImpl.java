@@ -448,4 +448,23 @@ public class KeycloakUserServiceImpl implements KeycloakUserService {
             log.warn("Failed to delete Keycloak session: sid={}, error={}", sessionId, e.getMessage());
         }
     }
+
+    @Override
+    public void logoutUserSessions(String keycloakUserId) {
+        if (!syncEnabled || !StringUtils.hasText(keycloakUserId)) {
+            return;
+        }
+        try {
+            String adminToken = getAdminToken();
+            String logoutAllUrl = getBaseUrl() + "/admin/realms/" + realm + "/users/" + keycloakUserId + "/logout";
+            restClient.post()
+                    .uri(logoutAllUrl)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                    .retrieve()
+                    .toBodilessEntity();
+            log.info("[KEYCLOAK_ALL_SESSIONS_LOGGED_OUT] Logged out all sessions for user id={}", keycloakUserId);
+        } catch (Exception e) {
+            log.warn("Failed to logout all Keycloak sessions for user id={}: {}", keycloakUserId, e.getMessage());
+        }
+    }
 }

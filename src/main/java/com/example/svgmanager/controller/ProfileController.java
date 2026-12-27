@@ -83,7 +83,8 @@ public class ProfileController {
                 user.getEmail(), user.getPhone(),
                 user.getExpirationDate(),
                 user.isExpired(),
-                user.getAllocatedDays());
+                user.getAllocatedDays(),
+                user.getRole() != com.example.svgmanager.entity.Role.ADMIN && user.isAccountSupport());
 
         // quota chờ A6a — chưa có chỗ lưu nên trả null thay vì chuỗi bịa.
         return new ProfileResponse(userBlock, dealerBlock, planBlock, null, devices);

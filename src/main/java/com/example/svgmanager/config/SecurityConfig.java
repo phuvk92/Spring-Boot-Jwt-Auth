@@ -164,6 +164,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.DELETE, "/api/dealers/**").hasRole("ADMIN")
                         .requestMatchers("/api/dealers/**").hasAnyRole("ADMIN", "AGENT")
                         // User management endpoints (ADMIN and AGENT)
+                        .requestMatchers("/api/v2/users/**").hasRole("ADMIN")
                         .requestMatchers("/api/users/**").hasAnyRole("ADMIN", "AGENT")
                         // SVG endpoints
                         // F-57 (Q1 chốt 28/09): thợ chỉ lấy nội dung file qua /api/internal/svg-files/* —

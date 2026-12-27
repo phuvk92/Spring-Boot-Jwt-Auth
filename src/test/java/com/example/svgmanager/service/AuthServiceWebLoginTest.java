@@ -1,9 +1,12 @@
 package com.example.svgmanager.service;
 
+import com.example.svgmanager.dto.request.ChangePasswordRequest;
 import com.example.svgmanager.dto.request.LoginRequest;
 import com.example.svgmanager.dto.response.AuthResponse;
+import com.example.svgmanager.dto.response.MessageResponse;
 import com.example.svgmanager.entity.Role;
 import com.example.svgmanager.entity.User;
+import com.example.svgmanager.exception.BadRequestException;
 import com.example.svgmanager.exception.ErrorCodes;
 import com.example.svgmanager.exception.ForbiddenException;
 import com.example.svgmanager.exception.ServiceUnavailableException;
@@ -130,5 +133,43 @@ class AuthServiceWebLoginTest {
         assertThatThrownBy(() -> authService.login(login("admin")))
                 .isInstanceOf(ServiceUnavailableException.class)
                 .hasMessage("Authentication service is temporarily unavailable");
+    }
+
+    @Test
+    @DisplayName("Web changePassword: AGENT accepts simplified >=8 char password, ADMIN enforces strict policy")
+    void webChangePassword_EnforcesRoleBasedPolicy() {
+        ReflectionTestUtils.setField(authService, "adminUsername", "admin");
+        ReflectionTestUtils.setField(authService, "adminPassword", "admin");
+        ReflectionTestUtils.setField(authService, "realm", "cutting");
+
+        User adminUser = User.builder().id(1L).username("admin_web").email("a@t.vn")
+                .keycloakUserId("kc-admin-web").role(Role.ADMIN).build();
+        when(currentUserService.getCurrentUser()).thenReturn(adminUser);
+
+        assertThatThrownBy(() -> authService.changePassword(new ChangePasswordRequest("Admin123!", "xuongfilm", "xuongfilm")))
+                .isInstanceOf(BadRequestException.class)
+                .extracting(e -> ((BadRequestException) e).getCode())
+                .isEqualTo(ErrorCodes.PASSWORD_ADMIN_POLICY_VIOLATION);
+
+        User agentUser = User.builder().id(2L).username("agent_web").email("ag@t.vn")
+                .keycloakUserId("kc-agent-web").role(Role.AGENT).build();
+        when(currentUserService.getCurrentUser()).thenReturn(agentUser);
+
+        assertThatThrownBy(() -> authService.changePassword(new ChangePasswordRequest("Agent123!", "12345678", "12345678")))
+                .isInstanceOf(BadRequestException.class)
+                .extracting(e -> ((BadRequestException) e).getCode())
+                .isEqualTo(ErrorCodes.PASSWORD_COMMON_OR_WEAK);
+
+        // AGENT valid simplified password -> verifies current password, gets admin token, resets password
+        keycloak.expect(requestTo(TOKEN_URI)).andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess("{\"access_token\":\"ok\"}", MediaType.APPLICATION_JSON));
+        keycloak.expect(requestTo("http://kc/realms/master/protocol/openid-connect/token")).andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess("{\"access_token\":\"adm\"}", MediaType.APPLICATION_JSON));
+        keycloak.expect(requestTo("http://kc/admin/realms/cutting/users/kc-agent-web/reset-password")).andExpect(method(HttpMethod.PUT))
+                .andRespond(withStatus(HttpStatus.NO_CONTENT));
+
+        MessageResponse resp = authService.changePassword(new ChangePasswordRequest("Agent123!", "agent2026", "agent2026"));
+        assertThat(resp.getMessage()).isEqualTo("Password changed successfully");
+        keycloak.verify();
     }
 }
